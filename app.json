@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "numgen",
+    "slug": "numgen",
+    "scheme": "numgen",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "com.localpractice.numgen"
+    },
+    "android": {
+      "package": "com.localpractice.numgen",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/foreground.png",
+        "monochromeImage": "./assets/mono.png",
+        "backgroundColor": "#292a2e"
+      },
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-dev-client",
+      "expo-sqlite",
+      "expo-status-bar",
+      "expo-font",
+      "expo-sharing",
+      [
+        "react-native-audio-api",
+        {
+          "iosBackgroundMode": false,
+          "androidPermissions": [],
+          "androidForegroundService": false
+        }
+      ]
+    ],
+    "updates": {
+      "enabled": false
+    }
+  }
+}
