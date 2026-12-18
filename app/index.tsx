@@ -1,3 +1,4 @@
+import { Data } from "../appearance/Data";
 import React, { useEffect, useRef, useState } from "react";
 import {
   View,
@@ -113,6 +114,7 @@ export default function Home() {
     const days = qualifying(db.getAllSync<Round>(queries.sessions), n);
     patch({ minimum: n, progress: { ...s.progress, days } });
   }
+  const [dataOpen, openData] = useState(false);
   const [settingsOpen, openSettings] = useState(false);
   const [sceneMenu, openScenes] = useState(false);
   const [taps, tap] = useState(0);
@@ -232,10 +234,14 @@ export default function Home() {
       return;
     }
     const gap = Date.now() - paused;
+    const skip = !r.task && !r.config.infinite;
     update({
       ...r,
       end: r.end + gap,
-      since: r.since + gap,
+      since: skip ? Date.now() : r.since + gap,
+      ...(skip
+        ? { current: r.next, next: generate(r.config), input: "", lastMiss: "" }
+        : {}),
       breaks: r.breaks + gap,
     });
     pause(0);
@@ -364,13 +370,16 @@ export default function Home() {
   }
   useEffect(() => {
     if (paused || !run?.end || !Number.isFinite(run.end)) return;
-    const clock = setInterval(() => {
+    let clock: ReturnType<typeof setTimeout>;
+    function tick() {
       if (!live.current) return;
       const ms = live.current.end - Date.now();
-      if (ms <= 0) finish();
-      else setLeft(Math.ceil(ms / 1000));
-    }, 100);
-    return () => clearInterval(clock);
+      if (ms <= 0) return finish();
+      setLeft(Math.ceil(ms / 1000));
+      clock = setTimeout(tick, ms % 1000 || 1000);
+    }
+    tick();
+    return () => clearTimeout(clock);
   }, [run?.end, paused]);
   useEffect(() => {
     if (
@@ -400,14 +409,28 @@ export default function Home() {
   function dailyPlayed(day: number) {
     return dailyDone(db.getAllSync<Round>(queries.sessions), day);
   }
+  const finger = useRef(0),
+    dragged = useRef(false);
+  const [choice, choose] = useState<Challenge | undefined>(undefined);
   const [played, setPlayed] = useState(false);
   useEffect(() => {
-    if (!choosing) return;
-    const refresh = () => setPlayed(dailyPlayed(dayNumber(Date.now())));
+    if (choice !== "daily" || run || result) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = () => {
+      clearTimeout(timer);
+      const now = new Date();
+      setPlayed(dailyPlayed(dayNumber(now.getTime())));
+      timer = setTimeout(refresh, now.setHours(24, 0, 0, 0) - Date.now() + 100);
+    };
     refresh();
-    const timer = setInterval(refresh, 30000);
-    return () => clearInterval(timer);
-  }, [choosing, db]);
+    const sub = AppState.addEventListener("change", (v) => {
+      if (v === "active") refresh();
+    });
+    return () => {
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [choice, db, run?.id, result]);
   function start() {
     launch();
   }
@@ -490,7 +513,7 @@ export default function Home() {
   }
   function press(key: string, shown: Run) {
     const r = live.current;
-    if (!r || shown.current !== r.current) return;
+    if (paused || !r || shown.current !== r.current) return;
     const now = Date.now();
     if (now >= r.end) return finish();
     tap((n) => n + 1);
@@ -871,6 +894,7 @@ export default function Home() {
     !books;
   const invalid = !valid || s.enabled.some((o) => !!issue(s, o));
   const practice = () => {
+    choose(undefined);
     sheet(false);
     openSettings(false);
     configure(true);
@@ -910,6 +934,16 @@ export default function Home() {
             library={tab === "Library"}
             close={() => openAudio(false)}
           />
+        ) : dataOpen ? (
+          <Data
+            close={() => openData(false)}
+            reload={(value) => {
+              select(value);
+              refreshCount();
+              choose(undefined);
+              setName("");
+            }}
+          />
         ) : settingsOpen ? (
           <View style={st.fill}>
             <View style={st.line}>
@@ -925,6 +959,7 @@ export default function Home() {
               </Pressable>
             </View>
             <ScrollView contentContainerStyle={[st.stack, { paddingTop: 18 }]}>
+              {row(button("Profile & data", () => openData(true)))}
               {label("Input mode")}
               {inputOptions}
               {label("After a wrong answer")}
@@ -1061,6 +1096,11 @@ export default function Home() {
         ) : run && paused ? (
           <View style={st.center}>
             <Text style={{ color: c.muted }}>Paused</Text>
+            {label(
+              run.task || run.config.infinite
+                ? "Resume this question"
+                : "Resume with a fresh question · no penalty",
+            )}
             <View style={{ width: "100%", gap: 10 }}>
               {row(button("Resume", togglePause, true))}
               {row(
@@ -1081,12 +1121,37 @@ export default function Home() {
                 { justifyContent: "space-between", alignItems: "center" },
               ]}
             >
-              <Pressable
-                accessibilityLabel="Pause"
-                accessibilityRole="button"
-                onPress={togglePause}
-                style={{ paddingVertical: 12 }}
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
               >
+                <Pressable
+                  accessibilityLabel="Pause"
+                  accessibilityRole="button"
+                  onPress={togglePause}
+                  style={({ pressed }) => ({
+                    width: 44,
+                    height: 44,
+                    borderRadius: 13,
+                    backgroundColor: c.surface,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexDirection: "row",
+                    gap: 4,
+                    opacity: pressed ? 0.6 : 1,
+                  })}
+                >
+                  {[0, 1].map((k) => (
+                    <View
+                      key={k}
+                      style={{
+                        height: 16,
+                        width: 4,
+                        borderRadius: 1,
+                        backgroundColor: c.text,
+                      }}
+                    />
+                  ))}
+                </Pressable>
                 {label(
                   run.config.fixed
                     ? run.completed + 1 + " / " + run.config.count
@@ -1094,7 +1159,7 @@ export default function Home() {
                         ":" +
                         String(left % 60).padStart(2, "0"),
                 )}
-              </Pressable>
+              </View>
               {privacy}
               {quiet ? (
                 <Pressable
@@ -1598,12 +1663,100 @@ export default function Home() {
               </View>
             )}
             {invalid && label("Use the sliders to adjust your practice.")}
+            <View style={{ gap: 9, marginBottom: 10 }}>
+              <View
+                accessibilityRole="tablist"
+                style={{
+                  backgroundColor: c.surface,
+                  borderRadius: 15,
+                  padding: 4,
+                  flexDirection: "row",
+                }}
+                onTouchStart={(e) => {
+                  dragged.current = false;
+                  finger.current =
+                    e.nativeEvent.touches?.[0]?.pageX ?? e.nativeEvent.pageX;
+                }}
+                onTouchEnd={(e) => {
+                  const dx =
+                    (e.nativeEvent.changedTouches?.[0]?.pageX ??
+                      e.nativeEvent.pageX) - finger.current;
+                  dragged.current = Math.abs(dx) > 32;
+                  if (Math.abs(dx) > 32)
+                    choose(
+                      ([undefined, "daily", "adaptive"] as const)[
+                        Math.max(
+                          0,
+                          Math.min(
+                            2,
+                            (choice === "adaptive" ? 2 : choice ? 1 : 0) +
+                              (dx < 0 ? 1 : -1),
+                          ),
+                        )
+                      ],
+                    );
+                }}
+              >
+                {([undefined, "daily", "adaptive"] as const).map((item, i) => (
+                  <Pressable
+                    key={i}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: choice === item }}
+                    onPress={() => {
+                      if (!dragged.current) choose(item);
+                      dragged.current = false;
+                    }}
+                    style={{
+                      flex: 1,
+                      minHeight: 44,
+                      borderRadius: 12,
+                      backgroundColor:
+                        item === choice ? c.accent : "transparent",
+                      justifyContent: "center",
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 14,
+                        fontWeight: item === choice ? "700" : "500",
+                        color: item === choice ? c.onAccent : c.text,
+                      }}
+                    >
+                      {["Practice", "Daily", "Adaptive"][i]}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              {choice && (
+                <Text
+                  style={{ textAlign: "center", color: c.muted, fontSize: 13 }}
+                >
+                  {choice === "daily"
+                    ? played
+                      ? "Completed today · practice replay"
+                      : "20 mixed questions · +50 XP once today"
+                    : "20 timed questions · " +
+                      s.enabled.join("  ") +
+                      " · tailored to you"}
+                </Text>
+              )}
+            </View>
             <Split
+              title={
+                choice === "daily"
+                  ? played
+                    ? "Replay daily"
+                    : "Start daily"
+                  : choice === "adaptive"
+                    ? "Start adaptive"
+                    : undefined
+              }
               c={c}
               quiet={quiet}
-              start={start}
+              start={() => launch(choice)}
               change={() => sheet(true)}
-              disabled={invalid}
+              disabled={!choice && invalid}
             />
             <View
               style={{
@@ -1859,35 +2012,6 @@ export default function Home() {
                 style={{ flexShrink: 1 }}
                 contentContainerStyle={{ gap: 10, paddingVertical: 8 }}
               >
-                {label("Challenges · 20 questions · one try per question")}
-                {row(
-                  button(
-                    "Daily Challenge",
-                    () => launch("daily"),
-                    false,
-                    16,
-                    48,
-                  ),
-                )}
-                {label(
-                  played
-                    ? "Completed today · replay for practice"
-                    : "All four operations · +50 XP on first completion",
-                )}
-                {row(
-                  button(
-                    "Adaptive Challenge",
-                    () => launch("adaptive"),
-                    false,
-                    16,
-                    48,
-                  ),
-                )}
-                {label(
-                  "Timed · " +
-                    s.enabled.join("  ") +
-                    " · ranges adjust to your history",
-                )}
                 {label("Saved practice types")}
                 {!s.presets.length && (
                   <Text style={{ color: c.muted, fontSize: 14 }}>

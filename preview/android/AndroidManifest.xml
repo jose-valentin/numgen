@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.localpractice.numgen.preview" android:versionCode="12" android:versionName="2.1">
+<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+<application android:label="numgen" android:icon="@drawable/icon" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+<activity android:name=".Main" android:exported="true" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize">
+
+</activity><activity-alias android:name=".Default" android:targetActivity=".Main" android:enabled="true" android:exported="true" android:icon="@drawable/icon"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+<activity-alias android:name=".Notes" android:targetActivity=".Main" android:enabled="false" android:exported="true" android:icon="@drawable/notes"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+<activity-alias android:name=".Calculator" android:targetActivity=".Main" android:enabled="false" android:exported="true" android:icon="@drawable/calculator"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias><provider android:name=".Exports" android:exported="false" android:grantUriPermissions="true" android:authorities="com.localpractice.numgen.preview.exports"/></application></manifest>

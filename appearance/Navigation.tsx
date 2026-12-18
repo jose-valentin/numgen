@@ -110,6 +110,7 @@ export function Tabs({
   );
 }
 export function Split({
+  title,
   c,
   quiet,
   start,
@@ -120,6 +121,7 @@ export function Split({
   quiet: boolean;
   start: () => void;
   change: () => void;
+  title?: string;
   disabled: boolean;
 }) {
   return (
@@ -136,7 +138,7 @@ export function Split({
       <Pressable
         accessibilityRole="button"
         disabled={disabled}
-        accessibilityLabel={quiet ? "Start" : "Start practice"}
+        accessibilityLabel={title ?? (quiet ? "Start" : "Start practice")}
         onPress={start}
         style={({ pressed }) => ({
           flex: 1,
@@ -153,33 +155,37 @@ export function Split({
             color: c.onAccent,
           }}
         >
-          {quiet ? "Start" : "Start practice  →"}
+          {title ?? (quiet ? "Start" : "Start practice  →")}
         </Text>
       </Pressable>
-      <View
-        style={{
-          height: 30,
-          width: 1,
-          backgroundColor: c.onAccent,
-          opacity: 0.32,
-        }}
-      />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Change practice"
-        accessibilityHint="Choose a preset or edit your practice"
-        onPress={change}
-        style={({ pressed }) => ({
-          alignSelf: "stretch",
-          alignItems: "center",
-          justifyContent: "center",
-          width: "20%",
-          minWidth: 54,
-          opacity: pressed ? 0.55 : 1,
-        })}
-      >
-        <Icon name="Practice" color={c.onAccent} />
-      </Pressable>
+      {!title && (
+        <>
+          <View
+            style={{
+              height: 30,
+              width: 1,
+              backgroundColor: c.onAccent,
+              opacity: 0.32,
+            }}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Change practice"
+            accessibilityHint="Choose a preset or edit your practice"
+            onPress={change}
+            style={({ pressed }) => ({
+              alignSelf: "stretch",
+              alignItems: "center",
+              justifyContent: "center",
+              width: "20%",
+              minWidth: 54,
+              opacity: pressed ? 0.55 : 1,
+            })}
+          >
+            <Icon name="Practice" color={c.onAccent} />
+          </Pressable>
+        </>
+      )}
     </View>
   );
 }
