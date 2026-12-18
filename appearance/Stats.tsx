@@ -533,9 +533,13 @@ export function Stats() {
                     {Object.entries(s.progress.bests).map(([key, value]) => {
                       const [type, n, typed, ops] = key.split(":");
                       return line(
-                        (type === "infinite"
-                          ? "Infinite Run"
-                          : n + (type === "time" ? " sec" : " questions")) +
+                        (type === "daily"
+                          ? "Daily Challenge"
+                          : type === "adaptive"
+                            ? "Adaptive"
+                            : type === "infinite"
+                              ? "Infinite Run"
+                              : n + (type === "time" ? " sec" : " questions")) +
                           " · " +
                           (typed === "true" ? "Keypad" : "Choices") +
                           " · " +
