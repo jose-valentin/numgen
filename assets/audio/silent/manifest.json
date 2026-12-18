@@ -1,0 +1,13 @@
+{
+  "name": "Silent",
+  "bpm": null,
+  "tracks": [],
+  "loopPoints": [],
+  "events": {},
+  "ducking": {
+    "depth": 0.6,
+    "cutoff": 900,
+    "distortion": 0.18,
+    "releaseMs": 325
+  }
+}

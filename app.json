@@ -3,7 +3,7 @@
     "name": "numgen",
     "slug": "numgen",
     "scheme": "numgen",
-    "version": "1.0.0",
+    "version": "1.9.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "ios": {

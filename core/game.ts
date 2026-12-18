@@ -2,19 +2,101 @@ export const ops = ["+", "−", "×", "÷"] as const;
 export type Op = (typeof ops)[number];
 export type Range = [number, number, number, number];
 export type Settings = {
+  audio: {
+    pack: "clean" | "silent" | "card" | "smoky" | "bop" | "block";
+    shuffle: boolean;
+    track: number;
+    master: number;
+    effects: number;
+    music: number;
+    intensity: number;
+    effectsOn: boolean;
+    musicOn: boolean;
+    pressure: boolean;
+    mix: boolean;
+    haptic: boolean;
+  };
+  activePreset: string;
+  retryWrong: boolean;
+  discreet: boolean;
+  problemSize?: number;
+  problemPosition?:
+    "Center" | "Top left" | "Top right" | "Bottom left" | "Bottom right";
+  book?: number;
+  backdrop: "Blank" | "Reading" | "Animation";
+  goal: number;
+  minimum: number;
+  side: "Left" | "Right";
+  small: 10 | 13 | 16;
+  infinite?: boolean;
+  fixed: boolean;
+  count: number;
+  presets: {
+    name: string;
+    setup: Pick<
+      Settings,
+      | "seconds"
+      | "infinite"
+      | "fixed"
+      | "count"
+      | "typed"
+      | "enabled"
+      | "negatives"
+      | "ranges"
+    >;
+  }[];
   seconds: number;
   typed: boolean;
   negatives: boolean;
   enabled: Op[];
   ranges: Record<Op, Range>;
-  theme: "Ink" | "Paper" | "Pine";
+  scene: string;
+  theme: string;
+  font: string;
+  accent: string;
+  reduce: boolean;
+  rgbSpeed: number;
+  pulseSpeed: number;
+  progress: import("./progress").Progress;
 };
 export const defaults: Settings = {
+  audio: {
+    pack: "clean",
+    shuffle: true,
+    track: 0,
+    master: 65,
+    effects: 75,
+    music: 50,
+    intensity: 100,
+    effectsOn: true,
+    musicOn: true,
+    pressure: true,
+    mix: true,
+    haptic: true,
+  },
+  activePreset: "",
+  retryWrong: false,
+  discreet: false,
+  backdrop: "Blank",
+  goal: 50,
+  minimum: 1,
+  side: "Right",
+  small: 13,
+  fixed: false,
+  count: 10,
+  presets: [],
   seconds: 60,
   typed: false,
   negatives: false,
   enabled: [...ops],
+  scene: "Off",
   theme: "Ink",
+  font: "System",
+  accent: "",
+  reduce: false,
+  rgbSpeed: 1,
+  pulseSpeed: 1,
+  progress: { xp: 0, days: [], daily: 0, bests: {}, pending: [] },
   ranges: {
     "+": [0, 100, 0, 100],
     "−": [0, 100, 0, 100],

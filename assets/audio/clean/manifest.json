@@ -1,0 +1,26 @@
+{
+  "name": "Clean Minimal",
+  "bpm": null,
+  "tracks": [],
+  "loopPoints": [],
+  "events": {
+    "tap": "tap.wav",
+    "correct": "correct.wav",
+    "wrong": "wrong.wav",
+    "countdown": "countdown.wav",
+    "tick": "tick.wav",
+    "finalTick": "finalTick.wav",
+    "end": "end.wav",
+    "streak": "streak.wav",
+    "best": "best.wav",
+    "level": "level.wav",
+    "unlock": "unlock.wav"
+  },
+  "ducking": {
+    "depth": 0.6,
+    "cutoff": 900,
+    "distortion": 0.18,
+    "releaseMs": 325
+  },
+  "preview": "demo.wav"
+}

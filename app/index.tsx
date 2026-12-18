@@ -7,6 +7,8 @@ import {
   TextInput,
   StyleSheet,
   Keyboard,
+  useWindowDimensions,
+  AppState,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -30,29 +32,145 @@ import {
 } from "../core/game";
 import { themes, useGame } from "../store";
 
+import { metrics, sql, type Summary } from "../core/session";
+import { sound } from "../audio/engine";
+import { AudioPanel } from "../audio/Panel";
+import { useFonts } from "expo-font";
+import { Scene, SceneMenu } from "../appearance/Scenes";
+import { faces } from "../appearance/files";
+import { family, Picker } from "../appearance/Picker";
+import { Backdrop, useVisual, Card } from "../appearance/Motion";
+import { available, contrast } from "../appearance/catalog";
+import { answerXP, award, levelAt, dayNumber, streaks } from "../core/progress";
+const quick: [string, Op[]][] = [
+  ["Addition only", ["+"]],
+  ["Subtraction only", ["−"]],
+  ["Add and subtract", ["+", "−"]],
+  ["Multiplication only", ["×"]],
+  ["Division only", ["÷"]],
+  ["Everything", [...ops]],
+];
 const names = {
   "+": "Addition",
   "−": "Subtraction",
   "×": "Multiplication",
   "÷": "Division",
 };
-type Run = {
+import {
+  advance,
+  challenge,
+  clockText,
+  initialRun,
+  milestones,
+  startingTime,
+} from "../core/infinite";
+type Run = Summary & {
+  pace: typeof initialRun;
+  completed: number;
+  lastMiss: string;
+  breaks: number;
+  points: number;
+  id: string;
+  started: number;
+  since: number;
+  config: Settings;
   end: number;
-  score: number;
+
   current: ReturnType<typeof generate>;
   next: ReturnType<typeof generate>;
   input: string;
 };
+import { Stats, Goal } from "../appearance/Stats";
+import { Icon, Split, Tabs, Library } from "../appearance/Navigation";
+import { packs } from "../audio/engine";
+import { Reading, pages } from "../appearance/Reading";
+import { queries, qualifying, Round } from "../core/history";
 export default function Home() {
   const { settings: s, patch } = useGame();
   const db = useSQLiteContext();
+  const [tab, go] = useState("Home"),
+    [choosing, sheet] = useState(false),
+    [books, showBooks] = useState(false);
+  const [todayCount, setCount] = useState(0);
+  const refreshCount = () =>
+    setCount(db.getAllSync<{ n: number }>(queries.today)[0]?.n || 0);
+  useEffect(() => {
+    refreshCount();
+    const sub = AppState.addEventListener("change", (v) => {
+      if (v === "active") refreshCount();
+    });
+    return () => sub.remove();
+  }, [db]);
+  function minimum(n: number) {
+    const days = qualifying(db.getAllSync<Round>(queries.sessions), n);
+    patch({ minimum: n, progress: { ...s.progress, days } });
+  }
+  const [settingsOpen, openSettings] = useState(false);
+  const [sceneMenu, openScenes] = useState(false);
+  const [taps, tap] = useState(0);
+  const { height, width } = useWindowDimensions();
+  const [loaded] = useFonts(faces);
+  const [appearance, openAppearance] = useState(false);
+  const flash = useSharedValue(0);
+  const flashStyle = useAnimatedStyle(() => ({ opacity: flash.value }));
+  const [paused, pause] = useState(0);
+  const [reward, setReward] = useState("");
   const [ready, setReady] = useState(false);
   const [editing, edit] = useState<Op | null>(null);
   const [negative, setNegative] = useState(false);
   const [draft, setDraft] = useState<string[]>([]);
   const [duration, setDuration] = useState("");
   const [custom, setCustom] = useState(false);
-  const [last, setLast] = useState<number | null>(null);
+  const [result, showResult] = useState<Summary | null>(null);
+  const [setup, configure] = useState(false);
+  const [name, setName] = useState("");
+  const quiet = s.discreet;
+  const [audioPanel, openAudio] = useState(false);
+  useEffect(() => {
+    if (ready) sound.configure(s.audio, quiet);
+  }, [ready, s.audio, quiet]);
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (status) =>
+      sound.foreground(status === "active"),
+    );
+    return () => {
+      sub.remove();
+      sound.dispose();
+    };
+  }, []);
+  const limit = s.fixed ? s.count : s.seconds;
+  const options = s.fixed ? [10, 25, 50] : [30, 60, 120];
+  const mode = s.infinite ? "infinite" : s.fixed ? "count" : "timed";
+  function select(p: Partial<Settings>) {
+    const next = { ...s, ...p };
+    const n = next.fixed ? next.count : next.seconds;
+    setCustom(!(next.fixed ? [10, 25, 50] : [30, 60, 120]).includes(n));
+    setDuration(String(n));
+    patch(p);
+  }
+  function snapshot() {
+    const { enabled, typed, ranges, negatives, seconds, fixed, count } = s;
+    return {
+      enabled,
+      typed,
+      ranges,
+      negatives,
+      seconds,
+      fixed,
+      count,
+      infinite: !!s.infinite,
+    };
+  }
+  function savePreset() {
+    const title = name.trim();
+    patch({
+      activePreset: title,
+      presets: [...s.presets, { name: title, setup: snapshot() }],
+    });
+    configure(false);
+    setName("");
+    Keyboard.dismiss();
+  }
   const [run, setRun] = useState<Run | null>(null);
   const live = useRef<Run | null>(null);
   const [left, setLeft] = useState(0);
@@ -67,9 +185,18 @@ export default function Home() {
     );
     if (row) {
       const saved: Settings = JSON.parse(row.data);
-      patch(saved);
-      setCustom(![30, 60, 120].includes(saved.seconds));
-      setDuration(String(saved.seconds));
+      patch({
+        ...saved,
+        ...(saved.audio
+          ? { audio: { ...useGame.getState().settings.audio, ...saved.audio } }
+          : {}),
+      });
+      setCustom(
+        saved.fixed
+          ? ![10, 25, 50].includes(saved.count)
+          : ![30, 60, 120].includes(saved.seconds),
+      );
+      setDuration(String(saved.fixed ? saved.count : saved.seconds));
     }
     setReady(true);
   }, [db, patch]);
@@ -85,12 +212,117 @@ export default function Home() {
     live.current = r;
     setRun(r);
   }
+  function togglePause() {
+    const r = live.current;
+    if (!r) return;
+    if (!paused) {
+      if (Date.now() >= r.end) return finish();
+      pause(Date.now());
+      sound.end();
+      return;
+    }
+    const gap = Date.now() - paused;
+    update({
+      ...r,
+      end: r.end + gap,
+      since: r.since + gap,
+      breaks: r.breaks + gap,
+    });
+    pause(0);
+    sound.begin();
+  }
   function finish() {
-    if (live.current) setLast(live.current.score);
+    const r = live.current;
+    if (!r) return;
+    const elapsed = Math.max(
+      0,
+      Math.min(Date.now(), r.end) - r.started - r.breaks,
+    );
+    const { accuracy, average } = metrics(r);
+    const { settings: latest } = useGame.getState();
+    const p = latest.progress;
+    const key =
+      (r.config.infinite
+        ? "infinite:30"
+        : r.config.fixed
+          ? "count:" + r.config.count
+          : "time:" + r.config.seconds) +
+      ":" +
+      r.config.typed +
+      ":" +
+      [...r.config.enabled].sort().join("");
+    const day = dayNumber(r.started);
+    const qualifies =
+      latest.minimum === 1 ||
+      qualifying(
+        db.getAllSync<Round>(queries.sessions),
+        latest.minimum - 1,
+      ).includes(day);
+    const survival =
+      r.config.infinite && r.correct ? Math.floor(elapsed / 1000) : 0;
+    const longestRun = Math.max(p.longestRun || 0, survival);
+    const earnedBadges = milestones.filter(
+      (m) => m > (p.longestRun || 0) && m <= survival,
+    );
+    const outcome = award(
+      { ...p, longestRun },
+      r.points + earnedBadges.length * 50,
+      key,
+      r.score,
+      day,
+      false,
+      qualifies,
+    );
+    refreshCount();
+    const old = new Set(available(p));
+    const unlocked = available(outcome.progress).filter((n) => !old.has(n));
+    const notices = [
+      ...earnedBadges.map((m) => clockText(m) + " survival badge"),
+      outcome.levelUp ? "Level " + levelAt(outcome.progress.xp).level : "",
+      outcome.record ? "Personal best" : "",
+      unlocked.length ? "Unlocked " + unlocked.join(", ") : "",
+    ].filter(Boolean);
+    const message = ["+" + outcome.earned + " XP", ...notices].join("   ·   ");
+    setReward(message);
+    const progress = {
+      ...outcome.progress,
+      pending:
+        latest.discreet && notices.length
+          ? [...p.pending, notices.join(" · ")]
+          : p.pending,
+    };
+    db.runSync(
+      sql.finish,
+      elapsed,
+      r.score,
+      accuracy,
+      average,
+      outcome.earned,
+      JSON.stringify({ ...r.config, status: "complete" }),
+      r.id,
+    );
+    sound.end();
+    if (outcome.record && !latest.discreet && !latest.reduce) {
+      flash.value = withSequence(
+        withTiming(0.22, { duration: 70 }),
+        withTiming(0, { duration: 370 }),
+      );
+    }
+    patch({ progress });
+    sound.play(
+      outcome.record
+        ? "best"
+        : outcome.levelUp
+          ? "level"
+          : unlocked.length
+            ? "unlock"
+            : "end",
+    );
+    showResult({ ...r, elapsed });
     update(null);
   }
   useEffect(() => {
-    if (!run?.end) return;
+    if (paused || !run?.end || !Number.isFinite(run.end)) return;
     const clock = setInterval(() => {
       if (!live.current) return;
       const ms = live.current.end - Date.now();
@@ -98,22 +330,87 @@ export default function Home() {
       else setLeft(Math.ceil(ms / 1000));
     }, 100);
     return () => clearInterval(clock);
-  }, [run?.end]);
+  }, [run?.end, paused]);
+  useEffect(() => {
+    if (
+      paused ||
+      !run ||
+      s.fixed ||
+      !s.audio.pressure ||
+      left <= 0 ||
+      (left > 10 && !run.config.infinite) ||
+      quiet
+    )
+      return;
+    sound.pressure(left);
+    if (left > 10) return;
+    sound.play(left <= 3 ? "finalTick" : "tick");
+    if (left <= 6 && left > 3) {
+      const timer = setTimeout(() => sound.play("tick"), 500);
+      return () => clearTimeout(timer);
+    }
+    if (left <= 3) {
+      const timers = [333, 666].map((t) =>
+        setTimeout(() => sound.play("tick"), t),
+      );
+      return () => timers.forEach(clearTimeout);
+    }
+  }, [paused, left, run?.id, quiet, s.fixed, s.audio.pressure]);
   function start() {
+    tap(0);
+    sound.reset();
+    sound.begin();
+    sound.play("countdown");
     Keyboard.dismiss();
-    setLeft(s.seconds);
+    setLeft(s.infinite ? 30 : s.seconds);
+    configure(false);
+    showResult(null);
+    const started = Date.now(),
+      id = started + "-" + Math.random().toString(36).slice(2);
+    const config = {
+      ...s,
+      presets: [],
+      progress: { xp: 0, days: [], daily: 0, bests: {}, pending: [] },
+    };
+    db.runSync(
+      sql.start,
+      id,
+      started,
+      mode,
+      JSON.stringify({ ...config, status: "started" }),
+    );
     update({
-      end: Date.now() + 1000 * s.seconds,
+      id,
+      started,
+      since: started,
+      config,
+      total: 0,
+      completed: 0,
+      lastMiss: "",
+      breaks: 0,
+      points: 0,
+      correct: 0,
+      response: 0,
+      elapsed: 0,
+      pace: initialRun,
+      end: s.infinite
+        ? started + startingTime
+        : s.fixed
+          ? Infinity
+          : started + 1000 * s.seconds,
       score: 0,
-      current: generate(s),
-      next: generate(s),
+      current: s.infinite ? challenge(s, initialRun.difficulty) : generate(s),
+      next: s.infinite ? challenge(s, initialRun.difficulty) : generate(s),
       input: "",
     });
   }
   function press(key: string, shown: Run) {
     const r = live.current;
     if (!r || shown.current !== r.current) return;
-    if (Date.now() >= r.end) return finish();
+    const now = Date.now();
+    if (now >= r.end) return finish();
+    tap((n) => n + 1);
+    sound.play("tap");
     const input = !s.typed
       ? key
       : key === "⌫"
@@ -129,25 +426,160 @@ export default function Home() {
         ? "right"
         : "wrong";
     if (state === "wait") return update({ ...r, input });
-    if (state === "wrong") {
-      shake.value = withSequence(
-        ...[-9, 8, -5, 3, 0].map((n) => withTiming(n, { duration: 42 })),
-      );
-      void Haptics.notificationAsync(
-        Haptics.NotificationFeedbackType.Error,
-      ).catch(() => {});
+    const ms = Math.max(0, now - r.since),
+      right = Number(state === "right");
+    db.runSync(
+      sql.answer,
+      r.id,
+      now,
+      mode,
+      r.current.op,
+      r.current.x,
+      r.current.y,
+      r.current.answer,
+      Number(input),
+      right,
+      ms,
+      s.typed ? "typed" : "choice",
+    );
+    sound.play(state === "right" ? "correct" : "wrong");
+    if (!quiet && state === "wrong") {
+      if (!s.reduce)
+        shake.value = withSequence(
+          ...[-9, 8, -5, 3, 0].map((n) => withTiming(n, { duration: 42 })),
+        );
+      if (s.audio.haptic)
+        void Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Error,
+        ).catch(() => {});
     }
+    const retry = s.retryWrong && !right;
+    const completed = r.completed + Number(!retry);
+    const pace = s.infinite
+      ? advance(
+          r.pace,
+          r.current,
+          !!right,
+          ms,
+          r.end - now,
+          now - r.started - r.breaks,
+          !!r.lastMiss,
+        )
+      : r.pace;
+    const end = r.end + pace.delta;
+    if (s.infinite) setLeft(Math.ceil((end - now) / 1000));
     update({
       ...r,
-      score: scoreAfter(r.score, state === "right"),
-      current: r.next,
-      next: generate(s),
+      completed,
+      pace,
+      end,
+      lastMiss: retry ? input : "",
+      total: r.total + 1,
+      points:
+        r.points +
+        (right ? answerXP(r.current.op, r.current.x, r.current.y, ms) : 0),
+      correct: r.correct + right,
+      response: r.response + ms,
+      since: now,
+      score: right ? r.score + pace.multiplier : scoreAfter(r.score, false),
+      current: retry ? r.current : r.next,
+      next: retry
+        ? r.next
+        : s.infinite
+          ? challenge(s, pace.difficulty)
+          : generate(s),
       input: "",
     });
+    if (end <= now || (s.fixed && completed >= s.count)) finish();
   }
-  const c = themes[s.theme];
+  const base = themes[s.theme] || themes.Ink;
+  const accented = s.accent
+    ? { ...base, accent: s.accent, onAccent: contrast(s.accent) }
+    : base;
+  const c = quiet
+    ? {
+        ...themes.Ink,
+        bg: "#18191a",
+        surface: "#242526",
+        accent: "#cacbcc",
+        text: "#d6d7d8",
+        onAccent: "#202122",
+        wrong: "#c3c3c3",
+      }
+    : accented;
+  const visual = {
+    ...c,
+    mode: quiet ? themes.Ink.mode : c.mode,
+    reduce: s.reduce || quiet || appearance || audioPanel || settingsOpen,
+    speed: c.mode === "pulse" ? s.pulseSpeed : s.rgbSpeed,
+  };
+  const fx = useVisual(visual);
+  const font = quiet || !loaded ? undefined : family(s.font, s.theme);
+  const card = !quiet && c.mode === "felt",
+    block = !quiet && c.mode === "block";
+  const lv = levelAt(s.progress.xp);
+  const streak = streaks(s.progress.days, dayNumber(Date.now()));
+  const privacy = (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel="Discreet mode"
+      accessibilityState={{ checked: quiet }}
+      onPress={() => patch({ discreet: !quiet })}
+      style={{
+        minHeight: 44,
+        minWidth: 66,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text style={{ color: c.muted, fontSize: quiet ? 12 : 14 }}>
+        {quiet ? "Aa  ·  " + s.small : "Discreet"}
+      </Text>
+    </Pressable>
+  );
   const label = (v: string) => (
     <Text style={{ color: c.muted, fontSize: 14, fontWeight: "600" }}>{v}</Text>
+  );
+  const notices = s.progress.pending;
+  const levelLine = (
+    <View style={{ gap: 9 }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        {label("Level " + lv.level)}
+        {label(s.progress.xp + " / " + lv.next + " XP")}
+      </View>
+      <View
+        style={{
+          height: 5,
+          backgroundColor: c.surface,
+          borderRadius: 3,
+          overflow: "hidden",
+        }}
+      >
+        <Animated.View
+          style={[
+            { height: 5, width: (lv.fraction * 100 + "%") as `${number}%` },
+            fx.bar,
+          ]}
+        />
+      </View>
+    </View>
+  );
+  const progressLine = (
+    <View style={{ gap: 9 }}>
+      {levelLine}
+      <Goal count={todayCount} goal={s.goal} color={c.text} />
+      {label(streak.current + " day streak    ·    Best " + streak.longest)}
+      {!quiet && notices.length > 0 && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => patch({ progress: { ...s.progress, pending: [] } })}
+          style={{ padding: 12, backgroundColor: c.surface, borderRadius: 12 }}
+        >
+          <Text style={{ color: c.text }}>{notices.join("\n")}</Text>
+          {label("Dismiss")}
+        </Pressable>
+      )}
+    </View>
   );
   function button(
     title: string,
@@ -157,20 +589,28 @@ export default function Home() {
     height = 52,
     disabled = false,
   ) {
-    return (
+    const control = (
       <Pressable
         key={title}
         accessibilityRole="button"
         accessibilityState={{ selected: on, disabled }}
         disabled={disabled}
-        onPress={action}
+        onPress={() => {
+          if (!run) sound.play("tap");
+          action();
+        }}
         style={({ pressed }) => ({
           flex: 1,
           minHeight: height,
           justifyContent: "center",
           alignItems: "center",
-          borderRadius: 18,
-          backgroundColor: on ? c.accent : c.surface,
+          borderRadius: block ? 0 : card ? 10 : quiet ? 7 : 18,
+          borderWidth: block ? 4 : 0,
+          borderTopColor: "#98816c",
+          borderLeftColor: "#89735f",
+          borderRightColor: "#231e1a",
+          borderBottomColor: "#231e1a",
+          backgroundColor: card && run ? "#fff7dc" : on ? c.accent : c.surface,
           opacity: disabled ? 0.38 : pressed ? 0.68 : 1,
         })}
       >
@@ -179,15 +619,27 @@ export default function Home() {
           adjustsFontSizeToFit
           style={{
             maxWidth: "92%",
-            fontWeight: "600",
-            fontSize: size,
-            color: on ? c.onAccent : c.text,
+            fontFamily: run ? font : undefined,
+            fontWeight: quiet || (run && font) ? "400" : "600",
+            fontSize: quiet ? (run ? s.small : 14) : size,
+            color: card && run ? "#143f35" : on ? c.onAccent : c.text,
           }}
         >
           {title}
         </Text>
       </Pressable>
     );
+    if (card && run)
+      return (
+        <Card
+          key={title}
+          tilt={Number(title) % 2 ? 1.4 : -1.4}
+          reduce={s.reduce}
+        >
+          {control}
+        </Card>
+      );
+    return control;
   }
   const row = (...children: React.ReactNode[]) => (
     <View style={st.row}>{children}</View>
@@ -213,13 +665,325 @@ export default function Home() {
     else if (s.enabled.length > 1)
       patch({ enabled: s.enabled.filter((o) => o !== op) });
   }
+  const withScene =
+    (!quiet || s.backdrop === "Animation") &&
+    !s.reduce &&
+    s.scene !== "Off" &&
+    height >= (s.typed ? 556 : 465);
+  const position = s.problemPosition ?? "Center";
+  const sizeLimit = s.problemSize || 0;
+  const corner = !quiet && position !== "Center";
+  const bottom = corner && position.startsWith("Bottom");
+  const leftCorner = position.endsWith("left");
+  const place = (p: NonNullable<Settings["problemPosition"]>) =>
+    button(p, () => patch({ problemPosition: p }), position === p, 14, 43);
   const q = run?.current;
+  const selectedSaved = s.presets.find(
+    (p) =>
+      p.name === s.activePreset &&
+      !!p.setup.infinite === !!s.infinite &&
+      p.setup.fixed === s.fixed &&
+      (s.infinite ||
+        (s.fixed
+          ? p.setup.count === s.count
+          : p.setup.seconds === s.seconds)) &&
+      p.setup.negatives === s.negatives &&
+      s.enabled.length === p.setup.enabled.length &&
+      s.enabled.every(
+        (op) =>
+          p.setup.enabled.includes(op) &&
+          s.ranges[op].every((n, i) => n === p.setup.ranges[op][i]),
+      ),
+  );
+  function practiceRow(
+    title: string,
+    enabled: Op[],
+    selected: boolean,
+    action: () => void,
+    saved = false,
+  ) {
+    const color = selected ? c.onAccent : c.text;
+    return (
+      <Pressable
+        key={title}
+        accessibilityRole="radio"
+        accessibilityState={{ checked: selected, selected }}
+        accessibilityLabel={title}
+        onPress={action}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          minHeight: 52,
+          borderRadius: block ? 0 : 14,
+          backgroundColor: selected
+            ? c.accent
+            : pressed
+              ? c.surface
+              : "transparent",
+          paddingHorizontal: 14,
+          gap: 10,
+          ...(saved ? { flex: 1 } : {}),
+        })}
+      >
+        <View
+          style={{
+            height: 21,
+            width: 21,
+            borderRadius: 11,
+            borderWidth: 1.5,
+            borderColor: selected ? color : c.muted,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {selected && (
+            <Text style={{ fontSize: 14, fontWeight: "700", color }}>✓</Text>
+          )}
+        </View>
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={{
+            flex: 1,
+            color,
+            fontSize: 16,
+            fontWeight: selected ? "700" : "400",
+          }}
+        >
+          {title}
+        </Text>
+        <Text
+          style={{
+            color: selected ? color : c.muted,
+            fontWeight: "600",
+            fontSize: 16,
+          }}
+        >
+          {enabled.join(" ")}
+        </Text>
+      </Pressable>
+    );
+  }
+  const inputOptions = row(
+    button("4 choices", () => patch({ typed: false }), !s.typed),
+    button("Keypad", () => patch({ typed: true }), s.typed),
+  );
+  const main =
+    ready &&
+    !run &&
+    !result &&
+    !editing &&
+    !setup &&
+    !settingsOpen &&
+    !sceneMenu &&
+    !appearance &&
+    !audioPanel &&
+    !books;
+  const invalid = !valid || s.enabled.some((o) => !!issue(s, o));
+  const practice = () => {
+    sheet(false);
+    openSettings(false);
+    configure(true);
+  };
+  const summary =
+    (s.infinite
+      ? "Infinite Run"
+      : limit + (s.fixed ? " questions" : " seconds")) +
+    "   ·   " +
+    s.enabled.join("  ") +
+    "   ·   " +
+    (s.typed ? "Keypad" : "4 choices");
   const signed = s.negatives && s.enabled.includes("−");
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-      <StatusBar style={s.theme === "Paper" ? "dark" : "light"} />
+      <Backdrop visual={visual} fx={fx} />
+      <StatusBar style={!quiet && c.light ? "dark" : "light"} />
+      {!quiet && !s.reduce && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: c.accent },
+            flashStyle,
+          ]}
+        />
+      )}
       <View style={st.page}>
-        {!ready ? null : run && q ? (
+        {!ready ? null : tab === "Stats" ? (
+          <Stats />
+        ) : sceneMenu ? (
+          <SceneMenu close={() => openScenes(false)} />
+        ) : appearance ? (
+          <Picker close={() => openAppearance(false)} />
+        ) : audioPanel ? (
+          <AudioPanel
+            library={tab === "Library"}
+            close={() => openAudio(false)}
+          />
+        ) : settingsOpen ? (
+          <View style={st.fill}>
+            <View style={st.line}>
+              <Text style={[st.title, { fontSize: 30, color: c.text }]}>
+                Settings
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => openSettings(false)}
+                style={{ padding: 13 }}
+              >
+                <Text style={{ color: c.text, fontWeight: "600" }}>Done</Text>
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={[st.stack, { paddingTop: 18 }]}>
+              {label("Input mode")}
+              {inputOptions}
+              {label("After a wrong answer")}
+              {row(
+                button(
+                  "Next question",
+                  () => patch({ retryWrong: false }),
+                  !s.retryWrong,
+                  15,
+                ),
+                button(
+                  "Try again",
+                  () => patch({ retryWrong: true }),
+                  s.retryWrong,
+                  15,
+                ),
+              )}
+              <Text style={{ color: c.muted, fontSize: 14, lineHeight: 20 }}>
+                {s.retryWrong
+                  ? "Keep the same question until you get it right. Each miss still counts."
+                  : "Move straight to the next question after every answer."}
+              </Text>
+              <View style={[st.line, { marginTop: 4 }]}>
+                <Text
+                  style={{ color: c.text, fontWeight: "500", fontSize: 16 }}
+                >
+                  Discreet mode
+                </Text>
+                {button(
+                  quiet ? "On" : "Off",
+                  () => patch({ discreet: !quiet }),
+                  quiet,
+                  15,
+                  44,
+                )}
+              </View>
+              {!quiet && (
+                <>
+                  {label("Problem size")}
+                  {row(
+                    ...[0, 28, 18, 13].map((n, i) =>
+                      button(
+                        ["Auto", "28", "18", "13"][i],
+                        () => patch({ problemSize: n }),
+                        sizeLimit === n,
+                        15,
+                        44,
+                      ),
+                    ),
+                  )}
+                  {label("Problem position")}
+                  {row(place("Top left"), place("Top right"))}
+                  {row(place("Center"))}
+                  {row(place("Bottom left"), place("Bottom right"))}
+                  <Text style={{ fontSize: 14, color: c.muted }}>
+                    These settings apply to the problem and your typed answer.
+                    The keypad and choices stay the same size.
+                  </Text>
+                </>
+              )}
+              {quiet && (
+                <>
+                  {label("Text size")}
+                  {row(
+                    ...([10, 13, 16] as const).map((n) =>
+                      button(
+                        String(n),
+                        () => patch({ small: n }),
+                        s.small === n,
+                      ),
+                    ),
+                  )}
+                  {row(
+                    ...(["Left", "Right"] as const).map((side) =>
+                      button(side, () => patch({ side }), s.side === side),
+                    ),
+                  )}
+                </>
+              )}
+
+              {label("Discreet background")}
+              {row(
+                ...(["Blank", "Reading", "Animation"] as const).map(
+                  (backdrop) =>
+                    button(
+                      backdrop,
+                      () =>
+                        patch({
+                          backdrop,
+                          ...(backdrop === "Animation" && s.scene === "Off"
+                            ? { scene: "Runner" }
+                            : {}),
+                        }),
+                      s.backdrop === backdrop,
+                    ),
+                ),
+              )}
+              {label(
+                s.backdrop === "Reading"
+                  ? "Scroll to read or tap the passage to change books."
+                  : s.backdrop === "Animation"
+                    ? s.reduce
+                      ? "Turn off Reduce motion below to play animations."
+                      : "Uses Library → Animations · " + s.scene
+                    : "Keep the space above the question empty.",
+              )}
+              {label("Daily goal · answers")}
+              {row(
+                ...[10, 25, 50, 100].map((goal) =>
+                  button(String(goal), () => patch({ goal }), goal === s.goal),
+                ),
+              )}
+              {label("Streak minimum · completed sessions per day")}
+              {row(
+                ...[1, 2, 3, 5].map((n) =>
+                  button(String(n), () => minimum(n), s.minimum === n),
+                ),
+              )}
+              {label("Practice type")}
+              {label(summary)}
+              {row(button("Edit practice", practice))}
+              {label("Sound & motion")}
+              {row(
+                button(
+                  s.reduce ? "Reduce motion · On" : "Reduce motion · Off",
+                  () => patch({ reduce: !s.reduce }),
+                  s.reduce,
+                ),
+              )}
+              {row(button("Audio", () => openAudio(true)))}
+              {quiet && label("Discreet mode keeps audio muted.")}
+            </ScrollView>
+          </View>
+        ) : run && paused ? (
+          <View style={st.center}>
+            <Text style={{ color: c.muted }}>Paused</Text>
+            <View style={{ width: "100%", gap: 10 }}>
+              {row(button("Resume", togglePause, true))}
+              {row(
+                button("Finish early", () => {
+                  pause(0);
+                  if (live.current)
+                    live.current = { ...live.current, end: paused };
+                  finish();
+                }),
+              )}
+            </View>
+          </View>
+        ) : run && q ? (
           <View style={st.fill}>
             <View
               style={[
@@ -227,36 +991,164 @@ export default function Home() {
                 { justifyContent: "space-between", alignItems: "center" },
               ]}
             >
-              {label(
-                Math.floor(left / 60) +
-                  ":" +
-                  String(left % 60).padStart(2, "0"),
+              <Pressable
+                accessibilityLabel="Pause"
+                accessibilityRole="button"
+                onPress={togglePause}
+                style={{ paddingVertical: 12 }}
+              >
+                {label(
+                  s.fixed
+                    ? run.completed + 1 + " / " + s.count
+                    : Math.floor(left / 60) +
+                        ":" +
+                        String(left % 60).padStart(2, "0"),
+                )}
+              </Pressable>
+              {privacy}
+              {quiet ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() =>
+                    patch({ side: s.side === "Left" ? "Right" : "Left" })
+                  }
+                  style={{ paddingVertical: 14 }}
+                >
+                  {label(s.side)}
+                </Pressable>
+              ) : (
+                label(
+                  run.score +
+                    " pts" +
+                    (run.pace.multiplier > 1
+                      ? " · " + run.pace.multiplier + "×"
+                      : ""),
+                )
               )}
-              {label(run.score + " pts")}
             </View>
-            <Animated.View style={[st.center, motion]}>
+            {s.infinite && (
               <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
                 style={{
-                  color: c.text,
-                  fontSize: 78,
-                  letterSpacing: -3,
-                  fontWeight: "600",
+                  fontSize: 12,
+                  color: quiet ? c.muted : c.accent,
+                  textAlign: "center",
                 }}
               >
-                {q.x} {q.op} {q.y}
+                {run.total
+                  ? (run.pace.delta > 0 ? "+" : "") +
+                    (run.pace.delta / 1000).toFixed(1) +
+                    " s"
+                  : "Infinite Run"}
               </Text>
+            )}
+            {quiet && (
+              <Text
+                style={{
+                  fontSize: 12,
+                  color: c.muted,
+                  textAlign: s.side === "Right" ? "right" : "left",
+                }}
+              >
+                Level {levelAt(s.progress.xp + run.points).level} ·{" "}
+                {s.progress.xp + run.points} XP
+              </Text>
+            )}
+            {bottom && withScene && (
+              <View style={st.center}>
+                <Scene name={s.scene} taps={taps} accent={c.accent} />
+              </View>
+            )}
+            {quiet && s.backdrop === "Reading" && <Reading seed={0} />}
+            {quiet && withScene && (
+              <View style={st.center}>
+                <Scene name={s.scene} taps={taps} accent={c.accent} />
+              </View>
+            )}
+            <Animated.View
+              style={[
+                st.center,
+                quiet
+                  ? {
+                      flex: s.backdrop === "Reading" || withScene ? 0 : 1,
+                      alignItems: s.side === "Left" ? "flex-start" : "flex-end",
+                      justifyContent: "flex-end",
+                      paddingBottom: 24,
+                      gap: 4,
+                    }
+                  : motion,
+                corner && {
+                  alignItems: leftCorner ? "flex-start" : "flex-end",
+                  justifyContent: bottom ? "flex-end" : "flex-start",
+                  paddingVertical: 12,
+                  gap: 4,
+                  ...(bottom && withScene ? { flex: 0 } : {}),
+                },
+              ]}
+            >
+              <Animated.Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[
+                  {
+                    fontFamily: font,
+                    fontSize: quiet
+                      ? s.small
+                      : Math.max(
+                          sizeLimit ? Math.min(16, sizeLimit) : 16,
+                          Math.min(
+                            sizeLimit || (withScene ? 56 : 78),
+                            (Math.min(560, width) - 44) /
+                              ((String(q.x).length + String(q.y).length + 3) *
+                                (font === "press-start-2p" ? 1.1 : 0.65)),
+                          ),
+                        ),
+                    letterSpacing: quiet || font || sizeLimit ? 0 : -3,
+                    fontWeight: quiet || font ? "400" : "600",
+                    maxWidth: "100%",
+                  },
+                  fx.number,
+                ]}
+              >
+                {q.x} {q.op} {q.y}
+              </Animated.Text>
               {s.typed && (
                 <Text
                   adjustsFontSizeToFit
                   numberOfLines={1}
-                  style={{ color: c.accent, fontSize: 40 }}
+                  style={{
+                    fontFamily: font,
+                    color: c.accent,
+                    fontSize: quiet ? s.small : Math.min(40, sizeLimit || 40),
+                  }}
                 >
                   {run.input || "_"}
                 </Text>
               )}
             </Animated.View>
+            {!!run.lastMiss && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={{
+                  fontSize: quiet || sizeLimit ? 12 : 14,
+                  color: c.wrong,
+                  textAlign: corner
+                    ? leftCorner
+                      ? "left"
+                      : "right"
+                    : quiet
+                      ? s.side === "Left"
+                        ? "left"
+                        : "right"
+                      : "center",
+                  paddingBottom: 5,
+                }}
+              >
+                {run.lastMiss} · Try again
+              </Text>
+            )}
+            {withScene && !quiet && !bottom && (
+              <Scene name={s.scene} taps={taps} accent={c.accent} />
+            )}
             <View style={{ gap: 10 }}>
               {(s.typed
                 ? [
@@ -278,7 +1170,7 @@ export default function Home() {
                         () => press(k, run),
                         false,
                         s.typed ? 28 : 36,
-                        s.typed ? 62 : 96,
+                        quiet ? 54 : s.typed ? (height < 665 ? 49 : 62) : 96,
                       )
                     ) : (
                       <View key="gap" style={st.fill} />
@@ -287,6 +1179,72 @@ export default function Home() {
                 </View>
               ))}
             </View>
+          </View>
+        ) : result ? (
+          <View style={st.fill}>
+            <View style={st.line}>
+              {label(quiet ? "Summary" : "Session complete")}
+              {privacy}
+            </View>
+            <ScrollView contentContainerStyle={{ gap: 12, paddingTop: 36 }}>
+              {!quiet && (
+                <Text
+                  style={{ color: c.accent, fontSize: 54, fontWeight: "600" }}
+                >
+                  {result.score} pts
+                </Text>
+              )}
+              <Text
+                style={{
+                  color: quiet ? c.muted : c.text,
+                  fontSize: quiet ? 13 : 16,
+                }}
+              >
+                {quiet ? reward.split("   ·   ")[0] : reward}
+              </Text>
+              {progressLine}
+              {s.infinite &&
+                label(
+                  "Survived " +
+                    clockText(result.elapsed / 1000) +
+                    "  ·  Best " +
+                    clockText(s.progress.longestRun || 0),
+                )}
+              {[
+                [
+                  s.retryWrong ? "Attempts" : quiet ? "Total" : "Answered",
+                  String(result.total),
+                ],
+                ["Correct", String(result.correct)],
+                ["Missed", String(result.total - result.correct)],
+                [
+                  "Accuracy",
+                  result.total
+                    ? Math.round(metrics(result).accuracy * 100) + "%"
+                    : "—",
+                ],
+                [
+                  "Average time",
+                  result.total
+                    ? (metrics(result).average / 1000).toFixed(2) + " s"
+                    : "—",
+                ],
+                ["Duration", (result.elapsed / 1000).toFixed(1) + " s"],
+              ].map(([k, v]) => (
+                <View style={st.line} key={k}>
+                  {label(k)}
+                  <Text
+                    style={{ color: c.text, fontSize: quiet ? s.small : 20 }}
+                  >
+                    {v}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+            {row(
+              button("Home", () => showResult(null)),
+              button("Again", start, true),
+            )}
           </View>
         ) : editing ? (
           <ScrollView
@@ -366,9 +1324,205 @@ export default function Home() {
               ),
             )}
           </ScrollView>
+        ) : books ? (
+          <ScrollView contentContainerStyle={st.stack}>
+            {row(button("‹ Library", () => showBooks(false)))}
+            {label("Reading · for discreet mode")}
+            <Library
+              c={c}
+              rows={pages.map(([title, author], book) => [
+                title,
+                author + ((s.book ?? 0) === book ? "   ✓" : ""),
+                () => {
+                  patch({ book, backdrop: "Reading" });
+                  showBooks(false);
+                },
+              ])}
+            />
+            {label(
+              "Choosing a passage sets your discreet background to Reading.",
+            )}
+          </ScrollView>
+        ) : tab === "Library" ? (
+          <ScrollView
+            contentContainerStyle={{ paddingTop: 10, paddingBottom: 20 }}
+          >
+            <Text
+              style={{
+                color: c.text,
+                fontSize: quiet ? 19 : 30,
+                fontWeight: "600",
+                marginBottom: 16,
+              }}
+            >
+              Library
+            </Text>
+            <Library
+              c={c}
+              rows={[
+                [
+                  "Themes & fonts",
+                  s.theme + "   ·   " + s.font,
+                  () => openAppearance(true),
+                ],
+                ["Animations", s.scene, () => openScenes(true)],
+                [
+                  "Music & sounds",
+                  packs[s.audio.pack].name,
+                  () => openAudio(true),
+                ],
+                ["Reading", pages[s.book ?? 0][0], () => showBooks(true)],
+              ]}
+            />
+            {label("Infinite Run · survival badges")}
+            {milestones.map((m) => (
+              <View key={m} style={st.line}>
+                {label(clockText(m))}
+                {label(
+                  (s.progress.longestRun || 0) >= m ? "Earned ✓" : "50 XP",
+                )}
+              </View>
+            ))}
+            {!!notices.length && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  patch({ progress: { ...s.progress, pending: [] } })
+                }
+                style={{ paddingVertical: 18, gap: 10 }}
+              >
+                {label(notices.join("\n"))}
+                {label("Dismiss")}
+              </Pressable>
+            )}
+          </ScrollView>
+        ) : !setup ? (
+          <View
+            style={{ flex: 1 }}
+            accessibilityElementsHidden={choosing}
+            importantForAccessibility={
+              choosing ? "no-hide-descendants" : "auto"
+            }
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: height < 620 ? 6 : 18,
+              }}
+            >
+              <Text
+                style={{
+                  color: c.text,
+                  fontSize: quiet ? 21 : 34,
+                  fontWeight: quiet ? "500" : "700",
+                  letterSpacing: quiet ? 0 : -1.6,
+                }}
+              >
+                {quiet ? "Notes" : "numgen"}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Settings"
+                onPress={() => openSettings(true)}
+                style={({ pressed }) => ({
+                  height: 48,
+                  width: 48,
+                  marginRight: -10,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.5 : 1,
+                })}
+              >
+                <Icon name="Settings" color={c.text} />
+              </Pressable>
+            </View>
+            {levelLine}
+            {quiet && s.backdrop === "Reading" && !choosing ? (
+              <Reading seed={0} />
+            ) : (
+              <View
+                style={{
+                  flex: 1,
+                  justifyContent: "center",
+                  alignItems: "center",
+                  overflow: "hidden",
+                }}
+              >
+                {!choosing &&
+                height > 465 &&
+                (!quiet || s.backdrop === "Animation") &&
+                !s.reduce &&
+                s.scene !== "Off" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Play animation"
+                    onPress={() => tap((n) => n + 1)}
+                  >
+                    <Scene name={s.scene} taps={taps} accent={c.accent} />
+                  </Pressable>
+                ) : !quiet && !choosing && height > 465 ? (
+                  <View
+                    accessible={false}
+                    style={{
+                      alignItems: "center",
+                      gap: 10,
+                      transform: [{ rotate: "-9deg" }],
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 58,
+                        fontWeight: "700",
+                        letterSpacing: 6,
+                        color: c.accent,
+                      }}
+                    >
+                      + ×
+                    </Text>
+                    <View
+                      style={{
+                        width: 78,
+                        height: 28,
+                        borderBottomLeftRadius: 38,
+                        borderBottomRightRadius: 38,
+                        backgroundColor: c.accent,
+                      }}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            )}
+            {invalid && label("Use the sliders to adjust your practice.")}
+            <Split
+              c={c}
+              quiet={quiet}
+              start={start}
+              change={() => sheet(true)}
+              disabled={invalid}
+            />
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-around",
+                paddingVertical: height < 620 ? 6 : 16,
+              }}
+            >
+              <View style={{ gap: 2 }}>
+                {label(streak.current + " day streak")}
+                <Text style={{ color: c.muted, fontSize: 12 }}>
+                  Best {streak.longest}
+                </Text>
+              </View>
+              <Goal count={todayCount} goal={s.goal} color={c.text} />
+            </View>
+          </View>
         ) : (
           <>
             <ScrollView
+              key="setup"
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={st.stack}
@@ -379,51 +1533,90 @@ export default function Home() {
                   { alignItems: "center", justifyContent: "space-between" },
                 ]}
               >
-                <Text style={[st.title, { color: c.text }]}>
-                  numgen<Text style={{ color: c.accent }}>.</Text>
+                <Text
+                  style={
+                    quiet
+                      ? { fontSize: 16, color: c.text }
+                      : [st.title, { color: c.text }]
+                  }
+                >
+                  Practice type
                 </Text>
-                {last !== null && label("Last score  " + last)}
+                {privacy}
               </View>
-              {label("Duration")}
               {row(
-                ...[30, 60, 120].map((n) =>
-                  button(
-                    n + "s",
-                    () => {
-                      patch({ seconds: n });
-                      setCustom(false);
-                    },
-                    !custom && s.seconds === n,
-                  ),
+                button(
+                  "Timed",
+                  () => select({ fixed: false, infinite: false }),
+                  !s.fixed && !s.infinite,
+                  14,
                 ),
                 button(
-                  "Custom",
-                  () => {
-                    setCustom(true);
-                    setDuration(String(s.seconds));
-                  },
-                  custom,
+                  "Questions",
+                  () => select({ fixed: true, infinite: false }),
+                  s.fixed,
+                  14,
                 ),
               )}
-              {custom &&
-                row(
-                  <TextInput
-                    style={field}
-                    keyboardType="number-pad"
-                    maxLength={4}
-                    selectTextOnFocus
-                    value={duration}
-                    placeholder="Seconds"
-                    placeholderTextColor={c.muted}
-                    accessibilityLabel="Seconds"
-                    onChangeText={(v) => {
-                      const n = v.replace(/\D/g, "");
-                      setDuration(n);
-                      if (+n > 0) patch({ seconds: +n });
-                    }}
-                  />,
-                  label("sec"),
-                )}
+              {row(
+                button(
+                  "Infinite Run",
+                  () => select({ infinite: true, fixed: false }),
+                  !!s.infinite,
+                ),
+              )}
+              {s.infinite ? (
+                <Text style={{ color: c.muted, lineHeight: 21 }}>
+                  Start with 30 seconds. Solve to earn time, up to 60 seconds.
+                  Misses cost 1.5 seconds. Every five correct in a row raises
+                  your multiplier, up to 4×. Difficulty adapts within your
+                  ranges.
+                </Text>
+              ) : (
+                <>
+                  {label(s.fixed ? "Question count" : "Duration")}
+                  {row(
+                    ...options.map((n) =>
+                      button(
+                        String(n) + (s.fixed ? "" : "s"),
+                        () => {
+                          patch(s.fixed ? { count: n } : { seconds: n });
+                          setCustom(false);
+                        },
+                        !custom && limit === n,
+                      ),
+                    ),
+                    button(
+                      "Custom",
+                      () => {
+                        setCustom(true);
+                        setDuration(String(limit));
+                      },
+                      custom,
+                    ),
+                  )}
+                  {custom &&
+                    row(
+                      <TextInput
+                        style={field}
+                        keyboardType="number-pad"
+                        maxLength={4}
+                        selectTextOnFocus
+                        value={duration}
+                        placeholder={s.fixed ? "Count" : "Seconds"}
+                        placeholderTextColor={c.muted}
+                        accessibilityLabel={s.fixed ? "Count" : "Seconds"}
+                        onChangeText={(v) => {
+                          const n = v.replace(/\D/g, "");
+                          setDuration(n);
+                          if (+n > 0)
+                            patch(s.fixed ? { count: +n } : { seconds: +n });
+                        }}
+                      />,
+                      label(s.fixed ? "questions" : "sec"),
+                    )}
+                </>
+              )}
               {label("Operations")}
               {row(
                 ...ops.map((op) =>
@@ -453,22 +1646,48 @@ export default function Home() {
                     );
                   })}
               </View>
-              {label("Answer with")}
-              {row(
-                button("4 choices", () => patch({ typed: false }), !s.typed),
-                button("Keypad", () => patch({ typed: true }), s.typed),
-              )}
-              {label("Theme")}
-              {row(
-                ...(Object.keys(themes) as Settings["theme"][]).map((t) =>
-                  button(t, () => patch({ theme: t }), s.theme === t),
-                ),
-              )}
-            </ScrollView>
-            <View style={{ paddingTop: 12 }}>
+              {label("Input mode")}
+              {inputOptions}
+              {label("Save this combination")}
+              <TextInput
+                value={name}
+                onChangeText={setName}
+                placeholder="Practice type name"
+                placeholderTextColor={c.muted}
+                maxLength={32}
+                style={[field, { flex: undefined }]}
+              />
               {row(
                 button(
-                  "Start practice   →",
+                  "Save practice type",
+                  savePreset,
+                  false,
+                  16,
+                  50,
+                  !valid ||
+                    !name.trim() ||
+                    s.presets.some((p) => p.name === name.trim()),
+                ),
+              )}
+              {s.presets.some((p) => p.name === name.trim()) &&
+                label("Choose a different name.")}
+            </ScrollView>
+            <View style={{ paddingTop: 12 }}>
+              {setup && (
+                <Pressable
+                  accessibilityRole="button"
+                  style={st.line}
+                  onPress={() => {
+                    select({});
+                    configure(false);
+                  }}
+                >
+                  {label("‹  Home")}
+                </Pressable>
+              )}
+              {row(
+                button(
+                  quiet ? "Start" : "Start practice   →",
                   start,
                   true,
                   20,
@@ -478,6 +1697,125 @@ export default function Home() {
               )}
             </View>
           </>
+        )}
+        {main && !choosing && <Tabs c={c} active={tab} go={go} quiet={quiet} />}
+        {choosing && (
+          <View
+            accessibilityViewIsModal
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              backgroundColor: "rgba(0,0,0,.6)",
+              justifyContent: "flex-end",
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss practice options"
+              style={{ flex: 1 }}
+              onPress={() => sheet(false)}
+            />
+            <View
+              style={{
+                height: "85%",
+                backgroundColor: c.bg,
+                borderTopLeftRadius: 26,
+                borderTopRightRadius: 26,
+                borderWidth: 1,
+                borderColor: c.surface,
+                padding: 18,
+                gap: 12,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ fontWeight: "600", color: c.text, fontSize: 23 }}
+                >
+                  Practice type
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close practice options"
+                  style={{ padding: 11 }}
+                  onPress={() => sheet(false)}
+                >
+                  <Icon name="Close" color={c.text} />
+                </Pressable>
+              </View>
+              {label(summary)}
+              <ScrollView
+                style={{ flexShrink: 1 }}
+                contentContainerStyle={{ gap: 10, paddingVertical: 8 }}
+              >
+                {label("Saved practice types")}
+                {!s.presets.length && (
+                  <Text style={{ color: c.muted, fontSize: 14 }}>
+                    Use Edit practice to save your first preset.
+                  </Text>
+                )}
+                {s.presets.map((p) => (
+                  <View key={p.name} style={st.row}>
+                    {practiceRow(
+                      p.name,
+                      p.setup.enabled,
+                      selectedSaved === p,
+                      () => {
+                        sheet(false);
+                        select({
+                          ...p.setup,
+                          infinite: !!p.setup.infinite,
+                          typed: s.typed,
+                          activePreset: p.name,
+                        });
+                      },
+                      true,
+                    )}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={"Remove " + p.name}
+                      style={st.line}
+                      onPress={() =>
+                        patch({
+                          presets: s.presets.filter((x) => x !== p),
+                          activePreset:
+                            s.activePreset === p.name ? "" : s.activePreset,
+                        })
+                      }
+                    >
+                      {label("Remove")}
+                    </Pressable>
+                  </View>
+                ))}
+
+                {label("Quick presets")}
+                <View style={{ gap: 4 }}>
+                  {quick.map(([title, enabled]) =>
+                    practiceRow(
+                      title,
+                      enabled,
+                      !selectedSaved &&
+                        enabled.length === s.enabled.length &&
+                        enabled.every((op) => s.enabled.includes(op)),
+                      () => {
+                        select({ enabled, activePreset: "" });
+                        sheet(false);
+                      },
+                    ),
+                  )}
+                </View>
+              </ScrollView>
+              {row(button("Edit practice", practice, true, 16, 52))}
+            </View>
+          </View>
         )}
       </View>
     </SafeAreaView>

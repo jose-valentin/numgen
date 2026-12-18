@@ -1,0 +1,37 @@
+{
+  "name": "Card Table",
+  "bpm": 83,
+  "events": {
+    "tap": "generated/tap.wav",
+    "correct": "generated/correct.wav",
+    "wrong": "generated/wrong.wav",
+    "countdown": "generated/countdown.wav",
+    "tick": "generated/tick.wav",
+    "finalTick": "generated/finalTick.wav",
+    "end": "generated/end.wav",
+    "streak": "generated/streak.wav",
+    "best": "generated/best.wav",
+    "level": "generated/level.wav",
+    "unlock": "generated/unlock.wav"
+  },
+  "tracks": [
+    "generated/track1.wav",
+    "generated/track2.wav"
+  ],
+  "loopPoints": [
+    [
+      0,
+      "end"
+    ],
+    [
+      0,
+      "end"
+    ]
+  ],
+  "ducking": {
+    "depth": 0.76,
+    "cutoff": 740,
+    "distortion": 0.28,
+    "releaseMs": 390
+  }
+}
