@@ -64,7 +64,15 @@ import {
   milestones,
   startingTime,
 } from "../core/infinite";
+import { adaptiveSet, rating } from "../core/adaptive";
+import { dailySet, dailyDone } from "../core/daily";
+import type { Answer } from "../core/history";
+type Challenge = "daily" | "adaptive";
 type Run = Summary & {
+  task?: Challenge;
+  questions?: ReturnType<typeof dailySet>;
+  ratings?: ReturnType<typeof adaptiveSet>["ratings"];
+  logMode: string;
   pace: typeof initialRun;
   completed: number;
   lastMiss: string;
@@ -121,7 +129,9 @@ export default function Home() {
   const [draft, setDraft] = useState<string[]>([]);
   const [duration, setDuration] = useState("");
   const [custom, setCustom] = useState(false);
-  const [result, showResult] = useState<Summary | null>(null);
+  const [result, showResult] = useState<(Run & { feedback: string }) | null>(
+    null,
+  );
   const [setup, configure] = useState(false);
   const [name, setName] = useState("");
   const quiet = s.discreet;
@@ -241,12 +251,40 @@ export default function Home() {
     const { accuracy, average } = metrics(r);
     const { settings: latest } = useGame.getState();
     const p = latest.progress;
+    const complete = !r.task || r.completed === r.questions?.length;
+    const dailyBonus = complete && r.logMode === "daily";
+    let feedback = "";
+    if (r.task === "daily")
+      feedback = !complete
+        ? "Daily set unfinished."
+        : dailyBonus
+          ? "Daily Challenge · +50 bonus XP"
+          : "Daily practice · no repeat bonus";
+    if (r.ratings) {
+      const history = db.getAllSync<Answer>(queries.answers);
+      const before = r.ratings;
+      feedback = r.config.enabled
+        .map((op) => {
+          const level = rating(history, op).level,
+            old = before[op].level;
+          return (
+            names[op] +
+            " · Level " +
+            (level === old ? level + " held" : old + " → " + level)
+          );
+        })
+        .join("\n");
+      if (!complete)
+        feedback = "Completed " + r.completed + " of 20\n" + feedback;
+    }
     const key =
-      (r.config.infinite
-        ? "infinite:30"
-        : r.config.fixed
-          ? "count:" + r.config.count
-          : "time:" + r.config.seconds) +
+      (r.task
+        ? r.task + ":20"
+        : r.config.infinite
+          ? "infinite:30"
+          : r.config.fixed
+            ? "count:" + r.config.count
+            : "time:" + r.config.seconds) +
       ":" +
       r.config.typed +
       ":" +
@@ -268,10 +306,10 @@ export default function Home() {
       { ...p, longestRun },
       r.points + earnedBadges.length * 50,
       key,
-      r.score,
+      complete && r.logMode !== "daily-practice" ? r.score : 0,
       day,
-      false,
-      qualifies,
+      dailyBonus,
+      qualifies && complete,
     );
     refreshCount();
     const old = new Set(available(p));
@@ -298,7 +336,10 @@ export default function Home() {
       accuracy,
       average,
       outcome.earned,
-      JSON.stringify({ ...r.config, status: "complete" }),
+      JSON.stringify({
+        ...r.config,
+        status: complete ? "complete" : "incomplete",
+      }),
       r.id,
     );
     sound.end();
@@ -318,7 +359,7 @@ export default function Home() {
             ? "unlock"
             : "end",
     );
-    showResult({ ...r, elapsed });
+    showResult({ ...r, elapsed, feedback });
     update(null);
   }
   useEffect(() => {
@@ -335,7 +376,7 @@ export default function Home() {
     if (
       paused ||
       !run ||
-      s.fixed ||
+      run.config.fixed ||
       !s.audio.pressure ||
       left <= 0 ||
       (left > 10 && !run.config.infinite) ||
@@ -356,33 +397,72 @@ export default function Home() {
       return () => timers.forEach(clearTimeout);
     }
   }, [paused, left, run?.id, quiet, s.fixed, s.audio.pressure]);
+  function dailyPlayed(day: number) {
+    return dailyDone(db.getAllSync<Round>(queries.sessions), day);
+  }
+  const [played, setPlayed] = useState(false);
+  useEffect(() => {
+    if (!choosing) return;
+    const refresh = () => setPlayed(dailyPlayed(dayNumber(Date.now())));
+    refresh();
+    const timer = setInterval(refresh, 30000);
+    return () => clearInterval(timer);
+  }, [choosing, db]);
   function start() {
+    launch();
+  }
+  function launch(task?: Challenge) {
+    if (live.current) return;
+    sheet(false);
     tap(0);
     sound.reset();
     sound.begin();
     sound.play("countdown");
     Keyboard.dismiss();
-    setLeft(s.infinite ? 30 : s.seconds);
+    const adaptive =
+      task === "adaptive"
+        ? adaptiveSet(s, db.getAllSync<Answer>(queries.answers))
+        : undefined;
     configure(false);
     showResult(null);
     const started = Date.now(),
       id = started + "-" + Math.random().toString(36).slice(2);
-    const config = {
+    const day = dayNumber(started);
+    const questions = task === "daily" ? dailySet(day) : adaptive?.questions;
+    const logMode =
+      task === "daily" && dailyPlayed(day) ? "daily-practice" : (task ?? mode);
+    const config: Settings = {
       ...s,
+      ...(task
+        ? {
+            infinite: false,
+            fixed: task === "daily",
+            count: 20,
+            seconds: adaptive?.seconds ?? 0,
+            enabled: task === "daily" ? [...ops] : s.enabled,
+            retryWrong: false,
+            negatives: task === "daily" ? false : s.negatives,
+          }
+        : {}),
       presets: [],
       progress: { xp: 0, days: [], daily: 0, bests: {}, pending: [] },
     };
+    setLeft(config.infinite ? 30 : config.seconds);
     db.runSync(
       sql.start,
       id,
       started,
-      mode,
+      logMode,
       JSON.stringify({ ...config, status: "started" }),
     );
     update({
       id,
       started,
       since: started,
+      task,
+      questions,
+      logMode,
+      ratings: adaptive?.ratings,
       config,
       total: 0,
       completed: 0,
@@ -393,14 +473,18 @@ export default function Home() {
       response: 0,
       elapsed: 0,
       pace: initialRun,
-      end: s.infinite
+      end: config.infinite
         ? started + startingTime
-        : s.fixed
+        : config.fixed
           ? Infinity
-          : started + 1000 * s.seconds,
+          : started + 1000 * config.seconds,
       score: 0,
-      current: s.infinite ? challenge(s, initialRun.difficulty) : generate(s),
-      next: s.infinite ? challenge(s, initialRun.difficulty) : generate(s),
+      current:
+        questions?.[0] ??
+        (config.infinite ? challenge(s, initialRun.difficulty) : generate(s)),
+      next:
+        questions?.[1] ??
+        (config.infinite ? challenge(s, initialRun.difficulty) : generate(s)),
       input: "",
     });
   }
@@ -432,7 +516,7 @@ export default function Home() {
       sql.answer,
       r.id,
       now,
-      mode,
+      r.logMode,
       r.current.op,
       r.current.x,
       r.current.y,
@@ -453,9 +537,9 @@ export default function Home() {
           Haptics.NotificationFeedbackType.Error,
         ).catch(() => {});
     }
-    const retry = s.retryWrong && !right;
+    const retry = r.config.retryWrong && !right;
     const completed = r.completed + Number(!retry);
-    const pace = s.infinite
+    const pace = r.config.infinite
       ? advance(
           r.pace,
           r.current,
@@ -467,7 +551,7 @@ export default function Home() {
         )
       : r.pace;
     const end = r.end + pace.delta;
-    if (s.infinite) setLeft(Math.ceil((end - now) / 1000));
+    if (r.config.infinite) setLeft(Math.ceil((end - now) / 1000));
     update({
       ...r,
       completed,
@@ -485,12 +569,18 @@ export default function Home() {
       current: retry ? r.current : r.next,
       next: retry
         ? r.next
-        : s.infinite
-          ? challenge(s, pace.difficulty)
-          : generate(s),
+        : r.questions
+          ? (r.questions[completed + 1] ?? r.next)
+          : s.infinite
+            ? challenge(s, pace.difficulty)
+            : generate(s),
       input: "",
     });
-    if (end <= now || (s.fixed && completed >= s.count)) finish();
+    if (
+      end <= now ||
+      ((r.task || r.config.fixed) && completed >= r.config.count)
+    )
+      finish();
   }
   const base = themes[s.theme] || themes.Ink;
   const accented = s.accent
@@ -793,7 +883,7 @@ export default function Home() {
     s.enabled.join("  ") +
     "   ·   " +
     (s.typed ? "Keypad" : "4 choices");
-  const signed = s.negatives && s.enabled.includes("−");
+  const signed = run?.config.negatives && run.config.enabled.includes("−");
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
       <Backdrop visual={visual} fx={fx} />
@@ -998,8 +1088,8 @@ export default function Home() {
                 style={{ paddingVertical: 12 }}
               >
                 {label(
-                  s.fixed
-                    ? run.completed + 1 + " / " + s.count
+                  run.config.fixed
+                    ? run.completed + 1 + " / " + run.config.count
                     : Math.floor(left / 60) +
                         ":" +
                         String(left % 60).padStart(2, "0"),
@@ -1026,7 +1116,15 @@ export default function Home() {
                 )
               )}
             </View>
-            {s.infinite && (
+            {run.task &&
+              label(
+                run.task === "adaptive"
+                  ? "Adaptive · " + (run.completed + 1) + "/20"
+                  : run.logMode === "daily"
+                    ? "Daily Challenge"
+                    : "Daily practice",
+              )}
+            {run.config.infinite && (
               <Text
                 style={{
                   fontSize: 12,
@@ -1203,7 +1301,8 @@ export default function Home() {
                 {quiet ? reward.split("   ·   ")[0] : reward}
               </Text>
               {progressLine}
-              {s.infinite &&
+              {!!result.feedback && label(result.feedback)}
+              {result.config.infinite &&
                 label(
                   "Survived " +
                     clockText(result.elapsed / 1000) +
@@ -1212,7 +1311,11 @@ export default function Home() {
                 )}
               {[
                 [
-                  s.retryWrong ? "Attempts" : quiet ? "Total" : "Answered",
+                  result.config.retryWrong
+                    ? "Attempts"
+                    : quiet
+                      ? "Total"
+                      : "Answered",
                   String(result.total),
                 ],
                 ["Correct", String(result.correct)],
@@ -1243,7 +1346,7 @@ export default function Home() {
             </ScrollView>
             {row(
               button("Home", () => showResult(null)),
-              button("Again", start, true),
+              button("Again", () => launch(result.task), true),
             )}
           </View>
         ) : editing ? (
@@ -1756,6 +1859,35 @@ export default function Home() {
                 style={{ flexShrink: 1 }}
                 contentContainerStyle={{ gap: 10, paddingVertical: 8 }}
               >
+                {label("Challenges · 20 questions · one try per question")}
+                {row(
+                  button(
+                    "Daily Challenge",
+                    () => launch("daily"),
+                    false,
+                    16,
+                    48,
+                  ),
+                )}
+                {label(
+                  played
+                    ? "Completed today · replay for practice"
+                    : "All four operations · +50 XP on first completion",
+                )}
+                {row(
+                  button(
+                    "Adaptive Challenge",
+                    () => launch("adaptive"),
+                    false,
+                    16,
+                    48,
+                  ),
+                )}
+                {label(
+                  "Timed · " +
+                    s.enabled.join("  ") +
+                    " · ranges adjust to your history",
+                )}
                 {label("Saved practice types")}
                 {!s.presets.length && (
                   <Text style={{ color: c.muted, fontSize: 14 }}>
