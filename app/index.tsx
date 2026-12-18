@@ -1,3 +1,4 @@
+import { Data } from "../appearance/Data";
 import React, { useEffect, useRef, useState } from "react";
 import {
   View,
@@ -113,6 +114,7 @@ export default function Home() {
     const days = qualifying(db.getAllSync<Round>(queries.sessions), n);
     patch({ minimum: n, progress: { ...s.progress, days } });
   }
+  const [dataOpen, openData] = useState(false);
   const [settingsOpen, openSettings] = useState(false);
   const [sceneMenu, openScenes] = useState(false);
   const [taps, tap] = useState(0);
@@ -932,6 +934,16 @@ export default function Home() {
             library={tab === "Library"}
             close={() => openAudio(false)}
           />
+        ) : dataOpen ? (
+          <Data
+            close={() => openData(false)}
+            reload={(value) => {
+              select(value);
+              refreshCount();
+              choose(undefined);
+              setName("");
+            }}
+          />
         ) : settingsOpen ? (
           <View style={st.fill}>
             <View style={st.line}>
@@ -947,6 +959,7 @@ export default function Home() {
               </Pressable>
             </View>
             <ScrollView contentContainerStyle={[st.stack, { paddingTop: 18 }]}>
+              {row(button("Profile & data", () => openData(true)))}
               {label("Input mode")}
               {inputOptions}
               {label("After a wrong answer")}
