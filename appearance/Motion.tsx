@@ -18,6 +18,7 @@ export type Visual = {
   reduce: boolean;
   speed: number;
 };
+import { Whirlpool, Grain } from "./Finishes";
 const rainbow = [
   "#ff7299",
   "#ffc26b",
@@ -31,7 +32,12 @@ export function useVisual(v: Visual) {
   const [active, setActive] = useState(AppState.currentState !== "background");
   const phase = useSharedValue(0);
   const { mode, accent, text, reduce, speed } = v;
-  const moving = active && !reduce && mode !== "static" && mode !== "block";
+  const moving =
+    active &&
+    !reduce &&
+    mode !== "static" &&
+    mode !== "block" &&
+    mode !== "steel";
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) =>
       setActive(s === "active"),
@@ -44,7 +50,13 @@ export function useVisual(v: Visual) {
       phase.value = withRepeat(
         withTiming(1, {
           duration:
-            (mode === "felt" ? 28000 : mode === "pulse" ? 3000 : 8000) / speed,
+            (mode === "arcade"
+              ? 42000
+              : mode === "felt"
+                ? 28000
+                : mode === "pulse"
+                  ? 3000
+                  : 8000) / speed,
           easing: Easing.linear,
         }),
         -1,
@@ -93,7 +105,27 @@ export function Backdrop({
       pointerEvents="none"
       style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}
     >
-      {mode === "felt" ? (
+      {mode === "arcade" ? (
+        <Animated.View
+          style={[
+            {
+              position: "absolute",
+              width: 950,
+              height: 950,
+              left: "50%",
+              top: "50%",
+              marginLeft: -475,
+              marginTop: -475,
+              opacity: 0.18,
+            },
+            fx.spin,
+          ]}
+        >
+          <Whirlpool />
+        </Animated.View>
+      ) : mode === "steel" ? (
+        <Grain panel />
+      ) : mode === "felt" ? (
         <>
           <Animated.View
             style={[

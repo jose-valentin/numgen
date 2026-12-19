@@ -1,3 +1,4 @@
+import { validCollection } from "./rewards.ts";
 import { defaults, issue, ops, type Settings } from "./game.ts";
 export const columns = {
   profiles: "id,name,avatar,created",
@@ -96,6 +97,7 @@ export function validate(b: Snapshot) {
     ),
   );
   const p = s.progress;
+  if (p.collection !== undefined) check(validCollection(p.collection));
   check(p.longestRun === undefined || Number.isFinite(p.longestRun));
   check(
     Number.isFinite(p.xp) &&

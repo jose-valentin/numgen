@@ -7,6 +7,11 @@ import { Backdrop, useVisual } from "./Motion";
 import { levelAt } from "../core/progress";
 export function family(name: string, theme: string) {
   if (name !== "System") return name;
+  if (theme === "Arcade Current") return "silkscreen";
+  if (theme === "Newsprint" || theme === "Midnight ink") return "lora";
+  if (theme === "Mint terminal") return "vt323";
+  if (theme === "Steel") return "rajdhani";
+  if (theme === "Electric tide") return "orbitron";
   return theme === "Card Table"
     ? "press-start-2p"
     : theme === "Blocky"

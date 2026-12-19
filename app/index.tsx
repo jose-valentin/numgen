@@ -1,3 +1,6 @@
+import { Vault } from "../appearance/Vault";
+import { Grain } from "../appearance/Finishes";
+import { collection, rewards } from "../core/rewards";
 import { Data } from "../appearance/Data";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -117,6 +120,7 @@ export default function Home() {
     const days = qualifying(db.getAllSync<Round>(queries.sessions), n);
     patch({ minimum: n, progress: { ...s.progress, days } });
   }
+  const [vault, showVault] = useState(false);
   const [dataOpen, openData] = useState(false);
   const [settingsOpen, openSettings] = useState(false);
   const [sceneMenu, openScenes] = useState(false);
@@ -339,9 +343,21 @@ export default function Home() {
       qualifies && complete,
     );
     refreshCount();
+    const loot = rewards(outcome.progress, {
+      total: r.total,
+      correct: r.correct,
+      average,
+      mode: r.logMode,
+      record: outcome.record,
+      levelUp: outcome.levelUp,
+      complete,
+      survival,
+    });
     const old = new Set(available(p));
-    const unlocked = available(outcome.progress).filter((n) => !old.has(n));
+    const unlocked = available(loot.progress).filter((n) => !old.has(n));
     const notices = [
+      loot.box ? "Reward box · Library" : "",
+      ...loot.badges,
       ...earnedBadges.map((m) => clockText(m) + " survival badge"),
       outcome.levelUp ? "Level " + levelAt(outcome.progress.xp).level : "",
       outcome.record ? "Personal best" : "",
@@ -350,7 +366,7 @@ export default function Home() {
     const message = ["+" + outcome.earned + " XP", ...notices].join("   ·   ");
     setReward(message);
     const progress = {
-      ...outcome.progress,
+      ...loot.progress,
       pending:
         latest.discreet && notices.length
           ? [...p.pending, notices.join(" · ")]
@@ -670,6 +686,7 @@ export default function Home() {
   };
   const fx = useVisual(visual);
   const font = quiet || !loaded ? undefined : family(s.font, s.theme);
+  const steel = !quiet && c.mode === "steel";
   const card = !quiet && c.mode === "felt",
     block = !quiet && c.mode === "block";
   const lv = levelAt(s.progress.xp);
@@ -759,16 +776,18 @@ export default function Home() {
           minHeight: height,
           justifyContent: "center",
           alignItems: "center",
+          ...(steel ? { overflow: "hidden" as const } : {}),
           borderRadius: block ? 0 : card ? 10 : quiet ? 7 : 18,
-          borderWidth: block ? 4 : 0,
-          borderTopColor: "#98816c",
-          borderLeftColor: "#89735f",
-          borderRightColor: "#231e1a",
-          borderBottomColor: "#231e1a",
+          borderWidth: steel ? 2 : block ? 4 : 0,
+          borderTopColor: steel ? "#eef8ff" : "#98816c",
+          borderLeftColor: steel ? "#889bad" : "#89735f",
+          borderRightColor: steel ? "#121c2c" : "#231e1a",
+          borderBottomColor: steel ? "#0b131f" : "#231e1a",
           backgroundColor: card && run ? "#fff7dc" : on ? c.accent : c.surface,
           opacity: disabled ? 0.38 : pressed ? 0.68 : 1,
         })}
       >
+        {steel && <Grain />}
         <Text
           numberOfLines={1}
           adjustsFontSizeToFit
@@ -933,7 +952,8 @@ export default function Home() {
     !sceneMenu &&
     !appearance &&
     !audioPanel &&
-    !books;
+    !books &&
+    !vault;
   const invalid = !valid || s.enabled.some((o) => !!issue(s, o));
   const practice = () => {
     choose(undefined);
@@ -967,6 +987,8 @@ export default function Home() {
       <View style={st.page}>
         {!ready ? null : tab === "Stats" ? (
           <Stats />
+        ) : vault ? (
+          <Vault close={() => showVault(false)} />
         ) : sceneMenu ? (
           <SceneMenu close={() => openScenes(false)} />
         ) : appearance ? (
@@ -1598,6 +1620,18 @@ export default function Home() {
             <Library
               c={c}
               rows={[
+                [
+                  "Rewards",
+                  collection(s.progress).boxes +
+                    (collection(s.progress).boxes === 1
+                      ? " box · "
+                      : " boxes · ") +
+                    collection(s.progress).badges.length +
+                    (collection(s.progress).badges.length === 1
+                      ? " achievement"
+                      : " achievements"),
+                  () => showVault(true),
+                ],
                 [
                   "Themes & fonts",
                   s.theme + "   ·   " + s.font,

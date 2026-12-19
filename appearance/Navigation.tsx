@@ -109,6 +109,7 @@ export function Tabs({
     </View>
   );
 }
+import { Grain } from "./Finishes";
 export function Split({
   title,
   c,
@@ -135,6 +136,7 @@ export function Split({
         minHeight: quiet ? 54 : 68,
       }}
     >
+      {c.mode === "steel" && <Grain />}
       <Pressable
         accessibilityRole="button"
         disabled={disabled}
