@@ -149,7 +149,22 @@ export default function Home() {
   const [settingsOpen, openSettings] = useState(false);
   const [sceneMenu, openScenes] = useState(false);
   const [taps, tap] = useState(0);
-  const { height, width } = useWindowDimensions();
+  const viewport = useWindowDimensions();
+  const [edges, setEdges] = useState([0, 0, 0, 0]);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => {
+      const insets = (window as Window & { numgenInsets?: number[] })
+        .numgenInsets;
+      if (insets) setEdges(insets);
+    };
+    sync();
+    window.addEventListener("numgenInsets", sync);
+    return () => window.removeEventListener("numgenInsets", sync);
+  }, []);
+  const [topEdge, rightEdge, bottomEdge, leftEdge] = edges;
+  const height = viewport.height - topEdge - bottomEdge,
+    width = viewport.width - leftEdge - rightEdge;
   const [loaded] = useFonts(faces);
   const [appearance, openAppearance] = useState(false);
   const flash = useSharedValue(0);
@@ -879,6 +894,7 @@ export default function Home() {
           style={{
             maxWidth: "92%",
             fontFamily: run ? font : undefined,
+            paddingHorizontal: run && font === "caveat" ? 5 : 0,
             fontWeight: quiet || (run && font) ? "400" : "600",
             fontSize: quiet ? (run ? s.small : 14) : size,
             color: card && run ? "#143f35" : on ? c.onAccent : c.text,
@@ -1070,7 +1086,17 @@ export default function Home() {
           ]}
         />
       )}
-      <View style={st.page}>
+      <View
+        style={[
+          st.page,
+          {
+            paddingTop: Math.max(16, topEdge + 4),
+            paddingBottom: Math.max(16, bottomEdge + 4),
+            paddingLeft: Math.max(22, leftEdge + 4),
+            paddingRight: Math.max(22, rightEdge + 4),
+          },
+        ]}
+      >
         {!ready ? null : tab === "Stats" ? (
           <Stats
             initialPlan={planOpen}
@@ -1518,6 +1544,7 @@ export default function Home() {
                 style={[
                   {
                     fontFamily: font,
+                    paddingHorizontal: font === "caveat" ? 10 : 0,
                     fontSize: quiet
                       ? s.small
                       : Math.max(
@@ -1546,6 +1573,7 @@ export default function Home() {
                   numberOfLines={1}
                   style={{
                     fontFamily: font,
+                    paddingHorizontal: font === "caveat" ? 10 : 0,
                     color: c.accent,
                     fontSize: quiet ? s.small : Math.min(40, sizeLimit || 40),
                   }}

@@ -5,6 +5,66 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.Cursor;
 public class Main extends Activity {
  WebView web;
+private void immersive(){
+ android.view.Window window=getWindow();
+ if(android.os.Build.VERSION.SDK_INT>=30){
+  android.view.WindowInsetsController bars=window.getInsetsController();
+  if(bars!=null){
+   bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+   bars.hide(android.view.WindowInsets.Type.systemBars());
+  }
+ }else{
+  window.getDecorView().setSystemUiVisibility(
+   android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+   android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN |
+   android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+ }
+}
+@Override public void onWindowFocusChanged(boolean focused){
+ super.onWindowFocusChanged(focused);
+ if(focused&&web!=null)immersive();
+}
+private boolean keyboard;
+private String safeArea="";
+private void edgeToEdge(){
+ android.view.Window window=getWindow();
+ window.setStatusBarColor(0);
+ window.setNavigationBarColor(0);
+ if(android.os.Build.VERSION.SDK_INT>=29){
+  window.setNavigationBarContrastEnforced(false);
+  window.setStatusBarContrastEnforced(false);
+ }
+ if(android.os.Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false);
+ if(android.os.Build.VERSION.SDK_INT>=28){
+  android.view.WindowManager.LayoutParams params=window.getAttributes();
+  params.layoutInDisplayCutoutMode=android.os.Build.VERSION.SDK_INT>=30?
+   android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS:
+   android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+  window.setAttributes(params);
+ }
+ web.setOnApplyWindowInsetsListener((view,insets)->{
+  int top=0,left=0,right=0,bottom=0;
+  if(android.os.Build.VERSION.SDK_INT>=28&&insets.getDisplayCutout()!=null){
+   android.view.DisplayCutout c=insets.getDisplayCutout();
+   top=c.getSafeInsetTop();bottom=c.getSafeInsetBottom();
+   left=c.getSafeInsetLeft();right=c.getSafeInsetRight();
+  }
+  float scale=getResources().getDisplayMetrics().density;
+  String next="window.numgenInsets=["+top/scale+","+right/scale+","+bottom/scale+","+left/scale+"];window.dispatchEvent(new Event('numgenInsets'));";
+  if(!next.equals(safeArea)){safeArea=next;web.evaluateJavascript(next,null);}
+  if(android.os.Build.VERSION.SDK_INT>=30){
+   int ime=insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+   android.view.ViewGroup.MarginLayoutParams p=(android.view.ViewGroup.MarginLayoutParams)view.getLayoutParams();
+   if(p.bottomMargin!=ime){p.bottomMargin=ime;view.setLayoutParams(p);}
+   if(keyboard&&ime==0)view.post(this::immersive);
+   keyboard=ime>0;
+   return android.view.WindowInsets.CONSUMED;
+  }
+  return view.onApplyWindowInsets(insets);
+ });
+ immersive();
+ web.requestApplyInsets();
+}
  private void FileCleanup(){
  java.io.File[] files=getCacheDir().listFiles();
  if(files!=null)for(java.io.File f:files)if(f.getName().matches("[a-f0-9-]{36}-(numgen[.]json|questions[.]csv|sessions[.]csv)")&&System.currentTimeMillis()-f.lastModified()>86400000L)f.delete();
@@ -18,7 +78,7 @@ public class Main extends Activity {
  });
  }
  @Override protected void onPause(){super.onPause();web.onPause();manager.abandonAudioFocusRequest(request);}
- @Override protected void onResume(){super.onResume();if(web!=null)web.onResume();}
+ @Override protected void onResume(){super.onResume();if(web!=null){web.onResume();immersive();}}
  @JavascriptInterface public void record(String kind,String json) throws org.json.JSONException{
  String stmt;
  switch(kind){
@@ -161,9 +221,10 @@ db.execSQL("CREATE INDEX IF NOT EXISTS practice_history ON questions(profile_id,
  web.getSettings().setAllowContentAccess(false);
  web.getSettings().setAllowFileAccess(false);
  web.getSettings().setBlockNetworkLoads(true);
- web.setWebViewClient(new WebViewClient(){public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}});
+ web.setWebViewClient(new WebViewClient(){public void onPageFinished(WebView v,String url){if(!safeArea.isEmpty())v.evaluateJavascript(safeArea,null);}public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}});
  web.addJavascriptInterface(this,"Native");
  setContentView(web);
+ edgeToEdge();
  web.loadUrl("file:///android_asset/index.html");
  }
 }
