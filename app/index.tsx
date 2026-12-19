@@ -1116,13 +1116,21 @@ export default function Home() {
         ) : run && q ? (
           <View style={st.fill}>
             <View
-              style={[
-                st.row,
-                { justifyContent: "space-between", alignItems: "center" },
-              ]}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                marginHorizontal: -6,
+                gap: 4,
+              }}
             >
               <View
-                style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                }}
               >
                 <Pressable
                   accessibilityLabel="Pause"
@@ -1152,34 +1160,43 @@ export default function Home() {
                     />
                   ))}
                 </Pressable>
-                {label(
-                  run.config.fixed
+                <Text
+                  style={{
+                    flexShrink: 1,
+                    color: c.muted,
+                    fontSize: 14,
+                    fontWeight: "600",
+                  }}
+                >
+                  {run.config.fixed
                     ? run.completed + 1 + " / " + run.config.count
                     : Math.floor(left / 60) +
-                        ":" +
-                        String(left % 60).padStart(2, "0"),
-                )}
+                      ":" +
+                      String(left % 60).padStart(2, "0")}
+                </Text>
               </View>
               {privacy}
-              {quiet ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() =>
-                    patch({ side: s.side === "Left" ? "Right" : "Left" })
-                  }
-                  style={{ paddingVertical: 14 }}
-                >
-                  {label(s.side)}
-                </Pressable>
-              ) : (
-                label(
-                  run.score +
-                    " pts" +
-                    (run.pace.multiplier > 1
-                      ? " · " + run.pace.multiplier + "×"
-                      : ""),
-                )
-              )}
+              <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end" }}>
+                {quiet ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      patch({ side: s.side === "Left" ? "Right" : "Left" })
+                    }
+                    style={{ paddingVertical: 14 }}
+                  >
+                    {label(s.side)}
+                  </Pressable>
+                ) : (
+                  label(
+                    run.score +
+                      " pts" +
+                      (run.pace.multiplier > 1
+                        ? " · " + run.pace.multiplier + "×"
+                        : ""),
+                  )
+                )}
+              </View>
             </View>
             {run.task &&
               label(
