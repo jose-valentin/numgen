@@ -12,7 +12,7 @@ export const prizes = [
 ] as const;
 export const goals = {
   "First cast": "5 correct in one session · Fishing",
-  "Perfect ten": "100% on 10+ attempts · Arcade current",
+  "Perfect ten": "100% on 10+ attempts · Arcade Current",
   "Quick hands": "10+ attempts, 90%+, under 2 s average",
   "New heights": "Beat a personal best",
   "Daily ritual": "Complete 3 daily challenges",

@@ -13,6 +13,7 @@ import { scenes, themes, requirement } from "./catalog";
 import { useGame } from "../store";
 
 import { Runner } from "./Runner";
+import { Vignette } from "./Vignettes";
 function Fighter({ blue = false }: { blue?: boolean }) {
   const glove = blue ? "#50b3ff" : "#ff6755";
   return (
@@ -67,6 +68,7 @@ export function Scene({
   taps: number;
   accent: string;
 }) {
+  const special = ["Fishing", "Campfire", "Blue orbit"].includes(name);
   const [active, activate] = useState(true);
   const phase = useSharedValue(0),
     boost = useSharedValue(0);
@@ -77,7 +79,7 @@ export function Scene({
     return () => sub.remove();
   }, []);
   useEffect(() => {
-    if (active && name !== "Runner") {
+    if (active && !special && name !== "Runner") {
       phase.value = 0;
       phase.value = withRepeat(
         withTiming(1, { duration: 2400, easing: Easing.linear }),
@@ -91,7 +93,7 @@ export function Scene({
     };
   }, [active, phase, boost, name]);
   useEffect(() => {
-    if (taps && active && name !== "Runner") {
+    if (taps && active && !special && name !== "Runner") {
       boost.value = 1;
       boost.value = withTiming(0, {
         duration: 410,
@@ -165,7 +167,7 @@ export function Scene({
         overflow: "hidden",
       }}
     >
-      {name !== "Dragon" && (
+      {!special && name !== "Dragon" && (
         <View
           style={{
             position: "absolute",
@@ -177,7 +179,9 @@ export function Scene({
           }}
         />
       )}
-      {name === "Runner" ? (
+      {special ? (
+        <Vignette active={active} taps={taps} name={name} />
+      ) : name === "Runner" ? (
         <Runner active={active} taps={taps} />
       ) : name === "Dragon" ? (
         <Animated.View

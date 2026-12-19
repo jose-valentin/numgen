@@ -1,6 +1,13 @@
 import { levelAt, streaks, type Progress } from "../core/progress";
-type Rule = number | { days: number } | { daily: number };
-export type Mode = "static" | "pulse" | "rgb" | "wave" | "felt" | "block";
+import { collection, type Badge } from "../core/rewards";
+type Rule =
+  | { box: string }
+  | { achievement: Badge }
+  | number
+  | { days: number }
+  | { daily: number };
+export type Mode =
+  "static" | "pulse" | "rgb" | "wave" | "felt" | "block" | "arcade" | "steel";
 function color(
   bg: string,
   surface: string,
@@ -32,6 +39,73 @@ export function contrast(hex: string) {
     : "#ffffff";
 }
 export const themes: Record<string, ReturnType<typeof color>> = {
+  Steel: color(
+    "#1d232b",
+    "#485362",
+    "#f6f8ff",
+    "#c0ccd8",
+    "#d1e4ed",
+    2,
+    "steel",
+  ),
+  "Arcade Current": color(
+    "#100e2a",
+    "#31245a",
+    "#fff9de",
+    "#dfd3f9",
+    "#ffcc60",
+    { achievement: "Perfect ten" },
+    "arcade",
+  ),
+  "Mint terminal": color(
+    "#061611",
+    "#10342c",
+    "#d4ffdf",
+    "#8cd3ad",
+    "#6ff2ae",
+    { box: "Mint terminal" },
+  ),
+  Newsprint: color(
+    "#efe9d9",
+    "#e0d8c5",
+    "#262420",
+    "#645b4d",
+    "#a13924",
+    { box: "Newsprint" },
+    "static",
+    true,
+  ),
+  Apricot: color(
+    "#fff2df",
+    "#f6dec2",
+    "#4c231c",
+    "#8b5641",
+    "#a83427",
+    { box: "Apricot" },
+    "static",
+    true,
+  ),
+  Afterglow: color(
+    "#231129",
+    "#462141",
+    "#ffebed",
+    "#ddabbe",
+    "#ff9677",
+    { box: "Afterglow" },
+    "pulse",
+  ),
+  "Midnight ink": color("#0c1a28", "#1b3444", "#ede5d2", "#a9c7c9", "#fac57c", {
+    box: "Midnight ink",
+  }),
+  "Electric tide": color(
+    "#051729",
+    "#112e49",
+    "#dcfffe",
+    "#a1cbd9",
+    "#76f8ee",
+    { box: "Electric tide" },
+    "arcade",
+  ),
   Ink: color("#111315", "#202326", "#f4f5f1", "#abb0b2", "#c4fa77"),
   Paper: color(
     "#f7f4ed",
@@ -224,6 +298,9 @@ export const scenes: Record<string, Rule> = {
   Runner: 1,
   Boxing: 3,
   Dragon: 5,
+  Fishing: { achievement: "First cast" },
+  Campfire: { box: "Campfire" },
+  "Blue orbit": { box: "Blue orbit" },
 };
 export const sounds = {
   clean: 1,
@@ -236,6 +313,12 @@ export const sounds = {
 export function requirement(rule: Rule, p: Progress) {
   if (typeof rule === "number")
     return levelAt(p.xp).level >= rule ? "" : "Level " + rule;
+  if ("box" in rule)
+    return collection(p).owned.includes(rule.box) ? "" : "Reward box";
+  if ("achievement" in rule)
+    return collection(p).badges.includes(rule.achievement)
+      ? ""
+      : rule.achievement;
   if ("days" in rule)
     return streaks(p.days, 0).longest >= rule.days
       ? ""
