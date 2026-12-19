@@ -62,5 +62,7 @@ export function compare(items: Answer[], today: number, size: number) {
   return [window(today), window(today - size)];
 }
 export function fact(q: Answer) {
+  if (q.operation.startsWith("math:"))
+    return q.operation.split(":").slice(2).join(":");
   return q.x + " " + q.operation + " " + q.y;
 }

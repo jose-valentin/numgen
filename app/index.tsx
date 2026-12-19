@@ -72,12 +72,25 @@ import { adaptiveSet, rating } from "../core/adaptive";
 import { dailySet, dailyDone } from "../core/daily";
 import type { Answer } from "../core/history";
 import { analyze, reviewSet, type Attempt } from "../core/review";
+import {
+  advancedSet,
+  editAnswer,
+  parseAnswer,
+  topics,
+  units,
+  title as courseName,
+  type Course,
+  type Question,
+  type Detail,
+} from "../core/advanced";
 const modes = [undefined, "daily", "adaptive", "review"] as const;
 type Challenge = Exclude<(typeof modes)[number], undefined>;
 type Run = Summary & {
-  task?: Challenge;
+  task?: Challenge | "advanced";
+  course?: Course;
+  mistakes: Detail[];
   reviewTargets?: Set<string>;
-  questions?: ReturnType<typeof dailySet>;
+  questions?: Question[];
   ratings?: ReturnType<typeof adaptiveSet>["ratings"];
   logMode: string;
   pace: typeof initialRun;
@@ -91,8 +104,8 @@ type Run = Summary & {
   config: Settings;
   end: number;
 
-  current: ReturnType<typeof generate>;
-  next: ReturnType<typeof generate>;
+  current: Question;
+  next: Question;
   input: string;
 };
 import { Stats, Goal } from "../appearance/Stats";
@@ -120,6 +133,8 @@ export default function Home() {
     const days = qualifying(db.getAllSync<Round>(queries.sessions), n);
     patch({ minimum: n, progress: { ...s.progress, days } });
   }
+  const [advanced, showAdvanced] = useState(false);
+  const [course, setCourse] = useState<Course>("mix");
   const [vault, showVault] = useState(false);
   const [dataOpen, openData] = useState(false);
   const [settingsOpen, openSettings] = useState(false);
@@ -309,13 +324,15 @@ export default function Home() {
         feedback = "Completed " + r.completed + " of 20\n" + feedback;
     }
     const key =
-      (r.task
-        ? r.task + ":" + r.config.count
-        : r.config.infinite
-          ? "infinite:30"
-          : r.config.fixed
-            ? "count:" + r.config.count
-            : "time:" + r.config.seconds) +
+      (r.course
+        ? "advanced:" + r.course
+        : r.task
+          ? r.task + ":" + r.config.count
+          : r.config.infinite
+            ? "infinite:30"
+            : r.config.fixed
+              ? "count:" + r.config.count
+              : "time:" + r.config.seconds) +
       ":" +
       r.config.typed +
       ":" +
@@ -477,7 +494,8 @@ export default function Home() {
   function start() {
     launch();
   }
-  function launch(task?: Challenge) {
+  function launch(task?: Challenge | "advanced") {
+    showAdvanced(false);
     if (live.current) return;
     if (task === "review" && !review?.active.length) return;
     sheet(false);
@@ -496,13 +514,19 @@ export default function Home() {
       id = started + "-" + Math.random().toString(36).slice(2);
     const day = dayNumber(started);
     const questions =
-      task === "review" && review
-        ? reviewSet(s, review)
-        : task === "daily"
-          ? dailySet(day)
-          : adaptive?.questions;
+      task === "advanced"
+        ? advancedSet(course)
+        : task === "review" && review
+          ? reviewSet(s, review)
+          : task === "daily"
+            ? dailySet(day)
+            : adaptive?.questions;
     const logMode =
-      task === "daily" && dailyPlayed(day) ? "daily-practice" : (task ?? mode);
+      task === "advanced"
+        ? "advanced-" + course
+        : task === "daily" && dailyPlayed(day)
+          ? "daily-practice"
+          : (task ?? mode);
     const config: Settings = {
       ...s,
       ...(task
@@ -512,7 +536,7 @@ export default function Home() {
             count: questions?.length ?? 20,
             seconds: adaptive?.seconds ?? 0,
             enabled: task === "adaptive" ? s.enabled : [...ops],
-            retryWrong: false,
+            retryWrong: task === "advanced" && s.retryWrong,
             negatives:
               task === "review"
                 ? (questions?.some((q) => q.answer < 0) ?? false)
@@ -537,6 +561,8 @@ export default function Home() {
       started,
       since: started,
       task,
+      course: task === "advanced" ? course : undefined,
+      mistakes: [],
       reviewTargets:
         task === "review"
           ? new Set(review?.active.map((t) => t.key))
@@ -576,20 +602,32 @@ export default function Home() {
     if (now >= r.end) return finish();
     tap((n) => n + 1);
     sound.play("tap");
-    const input = !s.typed
-      ? key
-      : key === "⌫"
-        ? r.input.slice(0, -1)
-        : key === "±"
-          ? r.input.startsWith("-")
-            ? r.input.slice(1)
-            : "-" + r.input
-          : r.input + key;
-    const state = s.typed
-      ? verdict(input, r.current.answer)
-      : Number(key) === r.current.answer
+    const detail = r.current.detail;
+    if (detail && s.typed && key !== "✓")
+      return update({ ...r, input: editAnswer(r.input, key) });
+    const input =
+      detail && s.typed
+        ? r.input
+        : !s.typed
+          ? key
+          : key === "⌫"
+            ? r.input.slice(0, -1)
+            : key === "±"
+              ? r.input.startsWith("-")
+                ? r.input.slice(1)
+                : "-" + r.input
+              : r.input + key;
+    const parsed = detail ? parseAnswer(input) : Number(input);
+    if (parsed === null) return;
+    const state = detail
+      ? parsed === r.current.answer
         ? "right"
-        : "wrong";
+        : "wrong"
+      : s.typed
+        ? verdict(input, r.current.answer)
+        : Number(key) === r.current.answer
+          ? "right"
+          : "wrong";
     if (state === "wait") return update({ ...r, input });
     const ms = Math.max(0, now - r.since),
       right = Number(state === "right");
@@ -598,11 +636,11 @@ export default function Home() {
       r.id,
       now,
       r.logMode,
-      r.current.op,
+      detail ? "math:" + detail.topic + ":" + detail.prompt : r.current.op,
       r.current.x,
       r.current.y,
       r.current.answer,
-      Number(input),
+      parsed,
       right,
       ms,
       s.typed ? "typed" : "choice",
@@ -639,6 +677,10 @@ export default function Home() {
       pace,
       end,
       lastMiss: retry ? input : "",
+      mistakes:
+        !right && detail && !r.mistakes.includes(detail)
+          ? [...r.mistakes, detail]
+          : r.mistakes,
       total: r.total + 1,
       points:
         r.points +
@@ -843,7 +885,7 @@ export default function Home() {
     (!quiet || s.backdrop === "Animation") &&
     !s.reduce &&
     s.scene !== "Off" &&
-    height >= (s.typed ? 556 : 465);
+    height >= (run?.course ? (s.typed ? 665 : 580) : s.typed ? 556 : 465);
   const position = s.problemPosition ?? "Center";
   const sizeLimit = s.problemSize || 0;
   const corner = !quiet && position !== "Center";
@@ -953,7 +995,8 @@ export default function Home() {
     !appearance &&
     !audioPanel &&
     !books &&
-    !vault;
+    !vault &&
+    !advanced;
   const invalid = !valid || s.enabled.some((o) => !!issue(s, o));
   const practice = () => {
     choose(undefined);
@@ -987,6 +1030,88 @@ export default function Home() {
       <View style={st.page}>
         {!ready ? null : tab === "Stats" ? (
           <Stats />
+        ) : advanced ? (
+          <View style={{ flex: 1, gap: 12 }}>
+            <View style={st.line}>
+              <Text style={{ fontWeight: "600", color: c.text, fontSize: 22 }}>
+                Advanced math
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                style={{ padding: 14 }}
+                onPress={() => {
+                  showAdvanced(false);
+                  sheet(true);
+                }}
+              >
+                {label("Back")}
+              </Pressable>
+            </View>
+            {label(
+              "12 questions · untimed · " + (s.typed ? "Keypad" : "4 choices"),
+            )}
+            <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
+              {row(
+                button(
+                  "Mixed practice",
+                  () => setCourse("mix"),
+                  course === "mix",
+                  16,
+                  46,
+                ),
+              )}
+              {Array.from({ length: Math.ceil(units.length / 2) }, (_, i) => (
+                <View key={i} style={st.row}>
+                  {units
+                    .slice(i * 2, i * 2 + 2)
+                    .map((id) =>
+                      button(
+                        id === "signed"
+                          ? "Negatives"
+                          : id === "order"
+                            ? "Expressions"
+                            : courseName(id),
+                        () => setCourse(id),
+                        course === id,
+                        14,
+                        48,
+                      ),
+                    )}
+                </View>
+              ))}
+              <View
+                style={{
+                  padding: 16,
+                  gap: 10,
+                  borderRadius: 14,
+                  backgroundColor: c.surface,
+                }}
+              >
+                {course === "mix" ? (
+                  label(
+                    "Try all nine topics. Pick a topic above to see a worked example.",
+                  )
+                ) : (
+                  <>
+                    {label("Mental math tip")}
+                    <Text
+                      style={{ color: c.text, fontSize: 18, fontWeight: "600" }}
+                    >
+                      {topics[course][1]}
+                    </Text>
+                    <Text style={{ color: c.muted, lineHeight: 21 }}>
+                      {topics[course][2]}
+                    </Text>
+                  </>
+                )}
+                {s.typed &&
+                  label(
+                    "Tap ✓ to submit. Equivalent fractions and exact decimals work too.",
+                  )}
+              </View>
+            </ScrollView>
+            {row(button("Start set", () => launch("advanced"), true, 18, 58))}
+          </View>
         ) : vault ? (
           <Vault close={() => showVault(false)} />
         ) : sceneMenu ? (
@@ -1264,13 +1389,15 @@ export default function Home() {
             </View>
             {run.task &&
               label(
-                run.task === "review"
-                  ? "Review"
-                  : run.task === "adaptive"
-                    ? "Adaptive · " + (run.completed + 1) + "/20"
-                    : run.logMode === "daily"
-                      ? "Daily Challenge"
-                      : "Daily practice",
+                run.course && q.detail
+                  ? courseName(q.detail.topic)
+                  : run.task === "review"
+                    ? "Review"
+                    : run.task === "adaptive"
+                      ? "Adaptive · " + (run.completed + 1) + "/20"
+                      : run.logMode === "daily"
+                        ? "Daily Challenge"
+                        : "Daily practice",
               )}
             {run.config.infinite && (
               <Text
@@ -1344,18 +1471,20 @@ export default function Home() {
                           Math.min(
                             sizeLimit || (withScene ? 56 : 78),
                             (Math.min(560, width) - 44) /
-                              ((String(q.x).length + String(q.y).length + 3) *
+                              ((q.detail?.prompt.length ??
+                                String(q.x).length + String(q.y).length + 3) *
                                 (font === "press-start-2p" ? 1.1 : 0.65)),
                           ),
                         ),
-                    letterSpacing: quiet || font || sizeLimit ? 0 : -3,
+                    letterSpacing:
+                      quiet || font || sizeLimit || q.detail ? 0 : -3,
                     fontWeight: quiet || font ? "400" : "600",
                     maxWidth: "100%",
                   },
                   fx.number,
                 ]}
               >
-                {q.x} {q.op} {q.y}
+                {q.detail?.prompt ?? q.x + " " + q.op + " " + q.y}
               </Animated.Text>
               {s.typed && (
                 <Text
@@ -1367,7 +1496,7 @@ export default function Home() {
                     fontSize: quiet ? s.small : Math.min(40, sizeLimit || 40),
                   }}
                 >
-                  {run.input || "_"}
+                  {run.input || (q.detail ? "_  ✓" : "_")}
                 </Text>
               )}
             </Animated.View>
@@ -1396,17 +1525,26 @@ export default function Home() {
               <Scene name={s.scene} taps={taps} accent={c.accent} />
             )}
             <View style={{ gap: 10 }}>
-              {(s.typed
-                ? [
-                    ["1", "2", "3"],
-                    ["4", "5", "6"],
-                    ["7", "8", "9"],
-                    [signed ? "±" : "", "0", "⌫"],
-                  ]
-                : [
-                    q.choices.slice(0, 2).map(String),
-                    q.choices.slice(2).map(String),
-                  ]
+              {(q.detail
+                ? s.typed
+                  ? [
+                      ["1", "2", "3", "⌫"],
+                      ["4", "5", "6", "±"],
+                      ["7", "8", "9", "/"],
+                      [".", "0", "✓"],
+                    ]
+                  : [q.detail.labels.slice(0, 2), q.detail.labels.slice(2)]
+                : s.typed
+                  ? [
+                      ["1", "2", "3"],
+                      ["4", "5", "6"],
+                      ["7", "8", "9"],
+                      [signed ? "±" : "", "0", "⌫"],
+                    ]
+                  : [
+                      q.choices.slice(0, 2).map(String),
+                      q.choices.slice(2).map(String),
+                    ]
               ).map((keys, i) => (
                 <View key={i} style={st.row}>
                   {keys.map((k) =>
@@ -1414,9 +1552,10 @@ export default function Home() {
                       button(
                         k,
                         () => press(k, run),
-                        false,
-                        s.typed ? 28 : 36,
+                        k === "✓",
+                        q.detail ? (s.typed ? 23 : 24) : s.typed ? 28 : 36,
                         quiet ? 54 : s.typed ? (height < 665 ? 49 : 62) : 96,
+                        !!(k === "✓" && parseAnswer(run.input) === null),
                       )
                     ) : (
                       <View key="gap" style={st.fill} />
@@ -1450,6 +1589,13 @@ export default function Home() {
               </Text>
               {progressLine}
               {!!result.feedback && label(result.feedback)}
+              {result.course &&
+                label(
+                  courseName(result.course) +
+                    " · " +
+                    result.completed +
+                    " / 12",
+                )}
               {result.config.infinite &&
                 label(
                   "Survived " +
@@ -1491,7 +1637,37 @@ export default function Home() {
                   </Text>
                 </View>
               ))}
+              {result.mistakes.length > 0 && label("Worked solutions")}
+              {result.mistakes.map((item, i) => (
+                <View
+                  key={i}
+                  style={{
+                    backgroundColor: c.surface,
+                    borderRadius: 12,
+                    padding: 14,
+                    gap: 8,
+                  }}
+                >
+                  <Text style={{ color: c.text, fontWeight: "600" }}>
+                    {item.prompt + "  →  " + item.solution}
+                  </Text>
+                  {label(item.why)}
+                </View>
+              ))}
             </ScrollView>
+            {result.course &&
+              row(
+                button(
+                  "Change topic",
+                  () => {
+                    showResult(null);
+                    showAdvanced(true);
+                  },
+                  false,
+                  15,
+                  44,
+                ),
+              )}
             {row(
               button("Home", () => showResult(null)),
               result.task === "review" && !review?.active.length
@@ -2130,6 +2306,18 @@ export default function Home() {
                 style={{ flexShrink: 1 }}
                 contentContainerStyle={{ gap: 10, paddingVertical: 8 }}
               >
+                {row(
+                  button(
+                    "Advanced math",
+                    () => {
+                      sheet(false);
+                      showAdvanced(true);
+                    },
+                    false,
+                    16,
+                    48,
+                  ),
+                )}
                 {label("Saved practice types")}
                 {!s.presets.length && (
                   <Text style={{ color: c.muted, fontSize: 14 }}>

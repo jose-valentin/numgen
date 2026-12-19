@@ -1,5 +1,6 @@
 import { validCollection } from "./rewards.ts";
 import { defaults, issue, ops, type Settings } from "./game.ts";
+import { units } from "./advanced.ts";
 export const columns = {
   profiles: "id,name,avatar,created",
   sessions:
@@ -157,7 +158,11 @@ export function validate(b: Snapshot) {
       if (table === "questions")
         check(
           ids.has(row.session_id) &&
-            ops.includes(row.operation as any) &&
+            (ops.includes(row.operation as any) ||
+              (String(row.mode).startsWith("advanced-") &&
+                units.some((id) =>
+                  String(row.operation).startsWith("math:" + id + ":"),
+                ))) &&
             [0, 1].includes(+row.correct),
         );
     }

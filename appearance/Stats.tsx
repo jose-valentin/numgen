@@ -73,6 +73,7 @@ export function Goal({
 }
 import { clockText } from "../core/infinite";
 import { analyze, type Attempt } from "../core/review";
+import { units, title as courseName, type Course } from "../core/advanced";
 export function Stats() {
   const db = useSQLiteContext(),
     s = useGame().settings,
@@ -527,12 +528,20 @@ export function Stats() {
                 )}
                 {change(answers, "All operations")}
                 {page === "Trends" ? (
-                  ops.map((op, i) =>
-                    change(
-                      answers.filter((q) => q.operation === op),
-                      names[i],
-                    ),
-                  )
+                  <>
+                    {ops.map((op, i) =>
+                      change(
+                        answers.filter((q) => q.operation === op),
+                        names[i],
+                      ),
+                    )}
+                    {units.map((id) => {
+                      const list = answers.filter((q) =>
+                        q.operation.startsWith("math:" + id + ":"),
+                      );
+                      return list.length ? change(list, courseName(id)) : null;
+                    })}
+                  </>
                 ) : (
                   <>
                     {missed.length > 0 &&
@@ -577,6 +586,13 @@ export function Stats() {
                       )}
                     {Object.entries(s.progress.bests).map(([key, value]) => {
                       const [type, n, typed, ops] = key.split(":");
+                      if (type === "advanced")
+                        return line(
+                          courseName(n as Course) +
+                            " · " +
+                            (typed === "true" ? "Keypad" : "Choices"),
+                          String(value),
+                        );
                       return line(
                         (type === "daily"
                           ? "Daily Challenge"
