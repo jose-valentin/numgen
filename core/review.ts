@@ -162,7 +162,10 @@ export function reviewSet(s: Settings, report: Review, random = Math.random) {
   for (let i = 0; i < 10; i++) {
     const index = Math.floor(i / 2);
     const source = targets[index % targets.length].source!;
-    const exact = i % 2 === 0 && index < targets.length;
+    // Space repeat attempts across the set when only one or two facts are due.
+    const exact =
+      i % 2 === 0 &&
+      (index < targets.length || (targets.length < 3 && index === 4));
     const focus =
       !exact && patterns.length ? patterns[index % patterns.length] : undefined;
     const q = focus?.source ?? source;

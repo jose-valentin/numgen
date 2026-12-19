@@ -1,4 +1,6 @@
 export const queries = {
+  all_questions:
+    "SELECT * FROM questions WHERE profile_id='local' ORDER BY timestamp,id",
   answers:
     "SELECT timestamp,operation,x,y,correct,response_ms FROM questions WHERE profile_id='local' ORDER BY timestamp",
   sessions:

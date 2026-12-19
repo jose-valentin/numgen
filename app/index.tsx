@@ -68,9 +68,12 @@ import {
 import { adaptiveSet, rating } from "../core/adaptive";
 import { dailySet, dailyDone } from "../core/daily";
 import type { Answer } from "../core/history";
-type Challenge = "daily" | "adaptive";
+import { analyze, reviewSet, type Attempt } from "../core/review";
+const modes = [undefined, "daily", "adaptive", "review"] as const;
+type Challenge = Exclude<(typeof modes)[number], undefined>;
 type Run = Summary & {
   task?: Challenge;
+  reviewTargets?: Set<string>;
   questions?: ReturnType<typeof dailySet>;
   ratings?: ReturnType<typeof adaptiveSet>["ratings"];
   logMode: string;
@@ -266,6 +269,24 @@ export default function Home() {
         : dailyBonus
           ? "Daily Challenge · +50 bonus XP"
           : "Daily practice · no repeat bonus";
+    if (r.task === "review") {
+      const next = readReview();
+      feedback = next.active.length
+        ? "Next focus · " + next.active[0].key
+        : complete
+          ? "Review complete · all caught up"
+          : "No remaining targets";
+      const improved = next.mastered.filter((t) => r.reviewTargets?.has(t.key));
+      if (improved.length)
+        feedback =
+          "Mastered · " +
+          improved
+            .map((t) => t.key)
+            .slice(0, 3)
+            .join(", ") +
+          "\n" +
+          feedback;
+    }
     if (r.ratings) {
       const history = db.getAllSync<Answer>(queries.answers);
       const before = r.ratings;
@@ -285,7 +306,7 @@ export default function Home() {
     }
     const key =
       (r.task
-        ? r.task + ":20"
+        ? r.task + ":" + r.config.count
         : r.config.infinite
           ? "infinite:30"
           : r.config.fixed
@@ -412,6 +433,12 @@ export default function Home() {
   const finger = useRef(0),
     dragged = useRef(false);
   const [choice, choose] = useState<Challenge | undefined>(undefined);
+  const readReview = () =>
+    analyze(db.getAllSync<Attempt>(queries.all_questions));
+  const review = React.useMemo(
+    () => (choice === "review" && !run ? readReview() : null),
+    [choice, run?.id, db, s.progress],
+  );
   const [played, setPlayed] = useState(false);
   useEffect(() => {
     if (choice !== "daily" || run || result) return;
@@ -436,6 +463,7 @@ export default function Home() {
   }
   function launch(task?: Challenge) {
     if (live.current) return;
+    if (task === "review" && !review?.active.length) return;
     sheet(false);
     tap(0);
     sound.reset();
@@ -451,7 +479,12 @@ export default function Home() {
     const started = Date.now(),
       id = started + "-" + Math.random().toString(36).slice(2);
     const day = dayNumber(started);
-    const questions = task === "daily" ? dailySet(day) : adaptive?.questions;
+    const questions =
+      task === "review" && review
+        ? reviewSet(s, review)
+        : task === "daily"
+          ? dailySet(day)
+          : adaptive?.questions;
     const logMode =
       task === "daily" && dailyPlayed(day) ? "daily-practice" : (task ?? mode);
     const config: Settings = {
@@ -459,12 +492,17 @@ export default function Home() {
       ...(task
         ? {
             infinite: false,
-            fixed: task === "daily",
-            count: 20,
+            fixed: task !== "adaptive",
+            count: questions?.length ?? 20,
             seconds: adaptive?.seconds ?? 0,
-            enabled: task === "daily" ? [...ops] : s.enabled,
+            enabled: task === "adaptive" ? s.enabled : [...ops],
             retryWrong: false,
-            negatives: task === "daily" ? false : s.negatives,
+            negatives:
+              task === "review"
+                ? (questions?.some((q) => q.answer < 0) ?? false)
+                : task === "daily"
+                  ? false
+                  : s.negatives,
           }
         : {}),
       presets: [],
@@ -483,6 +521,10 @@ export default function Home() {
       started,
       since: started,
       task,
+      reviewTargets:
+        task === "review"
+          ? new Set(review?.active.map((t) => t.key))
+          : undefined,
       questions,
       logMode,
       ratings: adaptive?.ratings,
@@ -1200,11 +1242,13 @@ export default function Home() {
             </View>
             {run.task &&
               label(
-                run.task === "adaptive"
-                  ? "Adaptive · " + (run.completed + 1) + "/20"
-                  : run.logMode === "daily"
-                    ? "Daily Challenge"
-                    : "Daily practice",
+                run.task === "review"
+                  ? "Review"
+                  : run.task === "adaptive"
+                    ? "Adaptive · " + (run.completed + 1) + "/20"
+                    : run.logMode === "daily"
+                      ? "Daily Challenge"
+                      : "Daily practice",
               )}
             {run.config.infinite && (
               <Text
@@ -1428,7 +1472,16 @@ export default function Home() {
             </ScrollView>
             {row(
               button("Home", () => showResult(null)),
-              button("Again", () => launch(result.task), true),
+              result.task === "review" && !review?.active.length
+                ? button(
+                    "Practice",
+                    () => {
+                      choose(undefined);
+                      showResult(null);
+                    },
+                    true,
+                  )
+                : button("Again", () => launch(result.task), true),
             )}
           </View>
         ) : editing ? (
@@ -1701,20 +1754,19 @@ export default function Home() {
                   dragged.current = Math.abs(dx) > 32;
                   if (Math.abs(dx) > 32)
                     choose(
-                      ([undefined, "daily", "adaptive"] as const)[
+                      modes[
                         Math.max(
                           0,
                           Math.min(
-                            2,
-                            (choice === "adaptive" ? 2 : choice ? 1 : 0) +
-                              (dx < 0 ? 1 : -1),
+                            modes.length - 1,
+                            modes.indexOf(choice) + (dx < 0 ? 1 : -1),
                           ),
                         )
                       ],
                     );
                 }}
               >
-                {([undefined, "daily", "adaptive"] as const).map((item, i) => (
+                {modes.map((item, i) => (
                   <Pressable
                     key={i}
                     accessibilityRole="tab"
@@ -1735,12 +1787,12 @@ export default function Home() {
                   >
                     <Text
                       style={{
-                        fontSize: 14,
+                        fontSize: width < 360 ? 12 : 14,
                         fontWeight: item === choice ? "700" : "500",
                         color: item === choice ? c.onAccent : c.text,
                       }}
                     >
-                      {["Practice", "Daily", "Adaptive"][i]}
+                      {["Practice", "Daily", "Adaptive", "Review"][i]}
                     </Text>
                   </Pressable>
                 ))}
@@ -1749,29 +1801,44 @@ export default function Home() {
                 <Text
                   style={{ textAlign: "center", color: c.muted, fontSize: 13 }}
                 >
-                  {choice === "daily"
-                    ? played
-                      ? "Completed today · practice replay"
-                      : "20 mixed questions · +50 XP once today"
-                    : "20 timed questions · " +
-                      s.enabled.join("  ") +
-                      " · tailored to you"}
+                  {choice === "review"
+                    ? review?.active.length
+                      ? "10 untimed · " +
+                        (quiet ? "personal review" : review.active[0].key)
+                      : review?.count
+                        ? "No missed or slow facts left to review."
+                        : "Answer a few questions in Practice first."
+                    : choice === "daily"
+                      ? played
+                        ? "Completed today · practice replay"
+                        : "20 mixed questions · +50 XP once today"
+                      : "20 timed questions · " +
+                        s.enabled.join("  ") +
+                        " · tailored to you"}
                 </Text>
               )}
             </View>
             <Split
               title={
-                choice === "daily"
-                  ? played
-                    ? "Replay daily"
-                    : "Start daily"
-                  : choice === "adaptive"
-                    ? "Start adaptive"
-                    : undefined
+                choice === "review"
+                  ? review?.active.length
+                    ? "Start review"
+                    : "Back to practice"
+                  : choice === "daily"
+                    ? played
+                      ? "Replay daily"
+                      : "Start daily"
+                    : choice === "adaptive"
+                      ? "Start adaptive"
+                      : undefined
               }
               c={c}
               quiet={quiet}
-              start={() => launch(choice)}
+              start={() =>
+                choice === "review" && !review?.active.length
+                  ? choose(undefined)
+                  : launch(choice)
+              }
               change={() => sheet(true)}
               disabled={!choice && invalid}
             />

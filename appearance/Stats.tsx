@@ -72,6 +72,7 @@ export function Goal({
   );
 }
 import { clockText } from "../core/infinite";
+import { analyze, type Attempt } from "../core/review";
 export function Stats() {
   const db = useSQLiteContext(),
     s = useGame().settings,
@@ -82,7 +83,11 @@ export function Stats() {
     [speed, toggle] = useState(false);
   const today = dayNumber(Date.now()),
     [day, select] = useState(today);
-  const answers = useMemo(() => db.getAllSync<Answer>(queries.answers), [db]);
+  const answers = useMemo(
+    () => db.getAllSync<Attempt>(queries.all_questions),
+    [db],
+  );
+  const report = useMemo(() => analyze(answers), [answers]);
   const rounds = useMemo(() => db.getAllSync<Round>(queries.sessions), [db]);
   const byDay = useMemo(
     () => group(answers, (q) => String(dayNumber(q.timestamp))),
@@ -412,6 +417,46 @@ export function Stats() {
     );
     return (
       <>
+        {title("Personal review")}
+        {note(
+          "Misses and unusually slow answers from your last 12 tries per skill. Speed is compared with similar problems using the same input method.",
+        )}
+        {!report.active.length && note("Nothing due for review.")}
+        {report.active.slice(0, 6).map((t) => (
+          <View
+            key={t.key}
+            style={{
+              backgroundColor: c.surface,
+              borderRadius: 12,
+              padding: 12,
+              gap: 4,
+            }}
+          >
+            {line(t.key, t.clean + "/" + t.need + " clean")}
+            {note(
+              t.misses + " missed · " + t.slow + " slow · " + t.n + " tries",
+            )}
+            {t.change !== null &&
+              note(
+                t.change < 0
+                  ? "Improving over the last 3 tries"
+                  : t.change > 0
+                    ? "More slips in the last 3 tries"
+                    : "Steady over the last 3 tries",
+              )}
+          </View>
+        ))}
+        {note(
+          "Open Review on Home. Three clean answers retire a fact, five retire a pattern.",
+        )}
+        {!!report.mastered.length &&
+          note(
+            "Mastered recently · " +
+              report.mastered
+                .slice(0, 4)
+                .map((t) => t.key)
+                .join(", "),
+          )}
         {title("Multiplication · 1–12")}
         {row(
           btn("Accuracy", () => toggle(false), !speed),
@@ -535,11 +580,14 @@ export function Stats() {
                       return line(
                         (type === "daily"
                           ? "Daily Challenge"
-                          : type === "adaptive"
-                            ? "Adaptive"
-                            : type === "infinite"
-                              ? "Infinite Run"
-                              : n + (type === "time" ? " sec" : " questions")) +
+                          : type === "review"
+                            ? "Review"
+                            : type === "adaptive"
+                              ? "Adaptive"
+                              : type === "infinite"
+                                ? "Infinite Run"
+                                : n +
+                                  (type === "time" ? " sec" : " questions")) +
                           " · " +
                           (typed === "true" ? "Keypad" : "Choices") +
                           " · " +
