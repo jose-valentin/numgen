@@ -32,33 +32,7 @@ function Fighter({ blue = false }: { blue?: boolean }) {
     </Svg>
   );
 }
-function Dragon() {
-  return (
-    <Svg width={115} height={52} viewBox="0 0 115 52">
-      <Path
-        d="M2 16Q24 38 43 21Q60 10 77 17L82 7L78 1L90 8L98 4L96 12Q99 15 109 17Q112 25 99 26L88 25Q74 41 48 33Q21 43 2 16Z"
-        fill="#43c49b"
-        stroke="#143e4b"
-        strokeWidth={2}
-      />
-      <Path
-        d="M34 32Q52 28 68 29Q77 28 86 20L98 24Q87 23 80 31Q65 39 47 33Z"
-        fill="#f9df97"
-      />
-      <Path
-        d="M47 29Q43 43 57 40M73 27Q69 40 82 38"
-        fill="none"
-        stroke="#25846c"
-        strokeWidth={5}
-        strokeLinecap="round"
-      />
-      <Path d="M62 17L57 7L71 15L71 6L81 14" fill="#ff9b58" />
-      <Circle cx={92} cy={15} r={3.5} fill="#fff5ce" />
-      <Circle cx={93} cy={15} r={2} fill="#142637" />
-      <Circle cx={105} cy={19} r={1.3} fill="#142637" />
-    </Svg>
-  );
-}
+import { Dragon } from "./Dragon";
 export function Scene({
   name,
   taps,
@@ -106,20 +80,11 @@ export function Scene({
     return {
       transform: [
         { translateX: 48 * Math.sin(rad) + boost.value * 18 },
-        { translateY: 8 * Math.sin(2 * rad) - 6 * boost.value },
-        { rotate: 6 * Math.cos(2 * rad) + "deg" },
+        { translateY: 5 * Math.sin(2 * rad) - 3 * boost.value },
+        { rotate: 3 * Math.cos(2 * rad) + "deg" },
       ],
     };
   });
-  const wing = useAnimatedStyle(() => ({
-    transform: [
-      {
-        scaleY:
-          0.5 + 0.42 * Math.sin(phase.value * 8 * Math.PI) + 0.27 * boost.value,
-      },
-      { rotate: boost.value * 14 + "deg" },
-    ],
-  }));
   const left = useAnimatedStyle(() => ({
     transform: [
       { translateX: 4 * Math.sin(phase.value * 4 * Math.PI) + boost.value * 8 },
@@ -185,22 +150,11 @@ export function Scene({
         <Runner active={active} taps={taps} />
       ) : name === "Dragon" ? (
         <Animated.View
-          style={[{ position: "absolute", left: 60, top: 28 }, hero]}
+          style={[{ position: "absolute", left: 55, top: 31 }, hero]}
         >
-          <Dragon />
-          <Animated.View
-            style={[{ position: "absolute", left: 22, top: -23 }, wing]}
-          >
-            <Svg width={55} height={49}>
-              <Path
-                d="M43 44Q38 12 1 2L10 31Q21 22 28 36Q36 31 43 44Z"
-                stroke="#13625a"
-                strokeWidth={2}
-                fill="#69dfbc"
-              />
-              <Path d="M5 5L28 34L20 14" fill="#238a85" />
-            </Svg>
-          </Animated.View>
+          <View style={{ marginTop: -21 }}>
+            <Dragon active={active} />
+          </View>
           <Animated.View
             style={[{ position: "absolute", left: 108, top: 11 }, flare]}
           >
