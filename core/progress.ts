@@ -1,4 +1,5 @@
 export type Progress = {
+  collection?: import("./rewards").Collection;
   xp: number;
   longestRun?: number;
   days: number[];
