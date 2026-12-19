@@ -74,11 +74,18 @@ export function Goal({
 import { clockText } from "../core/infinite";
 import { analyze, type Attempt } from "../core/review";
 import { units, title as courseName, type Course } from "../core/advanced";
-export function Stats() {
+import { training, skillName, monday, type Skill } from "../core/training";
+export function Stats({
+  initialPlan,
+  onStart,
+}: {
+  initialPlan: boolean;
+  onStart: (skill?: Skill) => void;
+}) {
   const db = useSQLiteContext(),
     s = useGame().settings,
     c = themes[s.discreet ? "Ink" : s.theme];
-  const [page, set] = useState("Overview"),
+  const [page, set] = useState(initialPlan ? "Plan" : "Overview"),
     [size, period] = useState(7),
     [cell, pick] = useState(""),
     [speed, toggle] = useState(false);
@@ -88,6 +95,7 @@ export function Stats() {
     () => db.getAllSync<Attempt>(queries.all_questions),
     [db],
   );
+  const coach = useMemo(() => training(answers, today), [answers, today]);
   const report = useMemo(() => analyze(answers), [answers]);
   const rounds = useMemo(() => db.getAllSync<Round>(queries.sessions), [db]);
   const byDay = useMemo(
@@ -490,6 +498,117 @@ export function Stats() {
       </>
     );
   }
+  function plan() {
+    const { current, previous, skills, plan } = coach;
+    const start = monday(today);
+    const best = rounds
+      .filter(
+        (r) =>
+          r.mode === "weekly-" + start &&
+          JSON.parse(r.settings).status === "complete" &&
+          JSON.parse(r.settings).typed === s.typed,
+      )
+      .map((r) => r.score);
+    const completed = skills.filter((v) => v.today >= 12).length;
+    return (
+      <>
+        {title("Today’s training")}
+        {note(
+          completed >= 3
+            ? "Daily plan complete. Try an extra set below."
+            : completed + " / 3 skills practiced · 12 answers each",
+        )}
+        {plan.slice(0, Math.max(1, 3 - completed)).map((v) => (
+          <View key={v.id} style={{ gap: 5 }}>
+            {row(
+              btn(
+                "Practice " + skillName(v.id),
+                () => onStart(v.id),
+                v === plan[0],
+              ),
+            )}
+            {note(
+              (v.n < 10
+                ? "Build a baseline"
+                : v.accuracy + "% correct · " + v.rank) +
+                " · " +
+                v.today +
+                "/12 today",
+            )}
+          </View>
+        ))}
+        {title("Weekly report")}
+        {note(
+          short(today - 6) +
+            " – " +
+            short(today) +
+            " compared with the previous 7 days",
+        )}
+        {line("Answers", current.n + " vs " + previous.n)}
+        {line("Active days", current.days + " vs " + previous.days)}
+        {line(
+          "Accuracy",
+          (current.n ? current.accuracy + "%" : "—") +
+            " vs " +
+            (previous.n ? previous.accuracy + "%" : "—"),
+        )}
+        {line(
+          "Average time",
+          (current.n ? time(current.ms) : "—") +
+            " vs " +
+            (previous.n ? time(previous.ms) : "—"),
+        )}
+        {current.n >= 10 &&
+          previous.n >= 10 &&
+          note(
+            current.accuracy === previous.accuracy
+              ? "Accuracy held steady."
+              : "Accuracy " +
+                  (current.accuracy > previous.accuracy ? "rose" : "fell") +
+                  " by " +
+                  Math.abs(current.accuracy - previous.accuracy) +
+                  " percentage points.",
+          )}
+        {title("Weekly match")}
+        {note(
+          short(start) +
+            " – " +
+            short(start + 6) +
+            " · " +
+            (s.typed ? "Keypad" : "Choices") +
+            (best.length ? " · Best " + Math.max(...best) + " pts" : ""),
+        )}
+        {note(
+          "Everyone gets the same 20 questions until Monday. Compare points with a friend using the same input mode. Scores stay on this device.",
+        )}
+        {row(btn("Start weekly match", () => onStart()))}
+        {title("Skill ranks")}
+        {note(
+          "Last 40 attempts per skill. Ranks start at 10 answers. Steady needs 70%, Strong needs 85% over 20 answers and Expert needs 95% over 30.",
+        )}
+        {skills.map((v) => (
+          <Pressable
+            key={v.id}
+            accessibilityRole="button"
+            accessibilityLabel={"Train " + skillName(v.id)}
+            onPress={() => onStart(v.id)}
+            style={{
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: c.surface,
+            }}
+          >
+            {line(skillName(v.id), v.rank + "  ›")}
+            {note(
+              v.n
+                ? v.n + " tries · " + v.accuracy + "% · " + time(v.ms)
+                : "Start a set",
+            )}
+          </Pressable>
+        ))}
+      </>
+    );
+  }
   return (
     <View style={{ flex: 1, gap: 10 }}>
       <Text
@@ -507,11 +626,14 @@ export function Stats() {
           btn(v, () => set(v), page === v),
         ),
       )}
+      {row(btn("Training plan", () => set("Plan"), page === "Plan"))}
       <ScrollView
         key={page}
         contentContainerStyle={{ gap: 12, paddingBottom: 30 }}
       >
-        {page === "Calendar" ? (
+        {page === "Plan" ? (
+          plan()
+        ) : page === "Calendar" ? (
           calendar()
         ) : (
           <>
@@ -586,6 +708,21 @@ export function Stats() {
                       )}
                     {Object.entries(s.progress.bests).map(([key, value]) => {
                       const [type, n, typed, ops] = key.split(":");
+                      if (type === "weekly")
+                        return line(
+                          "Week of " +
+                            short(Number(n)) +
+                            " · " +
+                            (typed === "true" ? "Keypad" : "Choices"),
+                          String(value),
+                        );
+                      if (type === "training")
+                        return line(
+                          skillName(ops as Skill) +
+                            " · " +
+                            (typed === "true" ? "Keypad" : "Choices"),
+                          String(value),
+                        );
                       if (type === "advanced")
                         return line(
                           courseName(n as Course) +

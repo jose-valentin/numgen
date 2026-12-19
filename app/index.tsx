@@ -83,10 +83,18 @@ import {
   type Question,
   type Detail,
 } from "../core/advanced";
+import {
+  drills,
+  weeklySet,
+  skillName,
+  monday,
+  type Skill,
+} from "../core/training";
 const modes = [undefined, "daily", "adaptive", "review"] as const;
 type Challenge = Exclude<(typeof modes)[number], undefined>;
 type Run = Summary & {
-  task?: Challenge | "advanced";
+  task?: Challenge | "advanced" | "training" | "weekly";
+  skill?: Skill;
   course?: Course;
   mistakes: Detail[];
   reviewTargets?: Set<string>;
@@ -133,6 +141,7 @@ export default function Home() {
     const days = qualifying(db.getAllSync<Round>(queries.sessions), n);
     patch({ minimum: n, progress: { ...s.progress, days } });
   }
+  const [planOpen, openPlan] = useState(false);
   const [advanced, showAdvanced] = useState(false);
   const [course, setCourse] = useState<Course>("mix");
   const [vault, showVault] = useState(false);
@@ -281,7 +290,17 @@ export default function Home() {
     const p = latest.progress;
     const complete = !r.task || r.completed === r.questions?.length;
     const dailyBonus = complete && r.logMode === "daily";
-    let feedback = "";
+    let feedback =
+      r.task === "weekly"
+        ? complete
+          ? "Weekly match · " +
+            r.correct +
+            "/20 correct · " +
+            (s.typed ? "Keypad" : "Choices")
+          : "Weekly match unfinished"
+        : r.skill
+          ? skillName(r.skill) + " · " + r.completed + "/12 completed"
+          : "";
     if (r.task === "daily")
       feedback = !complete
         ? "Daily set unfinished."
@@ -326,13 +345,15 @@ export default function Home() {
     const key =
       (r.course
         ? "advanced:" + r.course
-        : r.task
-          ? r.task + ":" + r.config.count
-          : r.config.infinite
-            ? "infinite:30"
-            : r.config.fixed
-              ? "count:" + r.config.count
-              : "time:" + r.config.seconds) +
+        : r.task === "weekly"
+          ? "weekly:" + monday(dayNumber(r.started))
+          : r.task
+            ? r.task + ":" + r.config.count
+            : r.config.infinite
+              ? "infinite:30"
+              : r.config.fixed
+                ? "count:" + r.config.count
+                : "time:" + r.config.seconds) +
       ":" +
       r.config.typed +
       ":" +
@@ -494,7 +515,7 @@ export default function Home() {
   function start() {
     launch();
   }
-  function launch(task?: Challenge | "advanced") {
+  function launch(task?: Run["task"], skill?: Skill) {
     showAdvanced(false);
     if (live.current) return;
     if (task === "review" && !review?.active.length) return;
@@ -514,19 +535,29 @@ export default function Home() {
       id = started + "-" + Math.random().toString(36).slice(2);
     const day = dayNumber(started);
     const questions =
-      task === "advanced"
-        ? advancedSet(course)
-        : task === "review" && review
-          ? reviewSet(s, review)
-          : task === "daily"
-            ? dailySet(day)
-            : adaptive?.questions;
+      task === "training" && skill
+        ? drills(skill)
+        : task === "weekly"
+          ? weeklySet(day)
+          : task === "advanced"
+            ? advancedSet(course)
+            : task === "review" && review
+              ? reviewSet(s, review)
+              : task === "daily"
+                ? dailySet(day)
+                : adaptive?.questions;
     const logMode =
-      task === "advanced"
-        ? "advanced-" + course
-        : task === "daily" && dailyPlayed(day)
-          ? "daily-practice"
-          : (task ?? mode);
+      task === "training" && skill
+        ? ops.includes(skill as Op)
+          ? "training-" + skill
+          : "advanced-" + skill
+        : task === "weekly"
+          ? "weekly-" + monday(day)
+          : task === "advanced"
+            ? "advanced-" + course
+            : task === "daily" && dailyPlayed(day)
+              ? "daily-practice"
+              : (task ?? mode);
     const config: Settings = {
       ...s,
       ...(task
@@ -535,8 +566,14 @@ export default function Home() {
             fixed: task !== "adaptive",
             count: questions?.length ?? 20,
             seconds: adaptive?.seconds ?? 0,
-            enabled: task === "adaptive" ? s.enabled : [...ops],
-            retryWrong: task === "advanced" && s.retryWrong,
+            enabled:
+              skill && ops.includes(skill as Op)
+                ? [skill as Op]
+                : task === "adaptive"
+                  ? s.enabled
+                  : [...ops],
+            retryWrong:
+              (task === "advanced" || task === "training") && s.retryWrong,
             negatives:
               task === "review"
                 ? (questions?.some((q) => q.answer < 0) ?? false)
@@ -561,7 +598,13 @@ export default function Home() {
       started,
       since: started,
       task,
-      course: task === "advanced" ? course : undefined,
+      skill,
+      course:
+        task === "advanced"
+          ? course
+          : skill && !ops.includes(skill as Op)
+            ? (skill as Course)
+            : undefined,
       mistakes: [],
       reviewTargets:
         task === "review"
@@ -1029,7 +1072,14 @@ export default function Home() {
       )}
       <View style={st.page}>
         {!ready ? null : tab === "Stats" ? (
-          <Stats />
+          <Stats
+            initialPlan={planOpen}
+            onStart={(skill) => {
+              go("Home");
+              openPlan(false);
+              launch(skill ? "training" : "weekly", skill);
+            }}
+          />
         ) : advanced ? (
           <View style={{ flex: 1, gap: 12 }}>
             <View style={st.line}>
@@ -1389,15 +1439,19 @@ export default function Home() {
             </View>
             {run.task &&
               label(
-                run.course && q.detail
-                  ? courseName(q.detail.topic)
-                  : run.task === "review"
-                    ? "Review"
-                    : run.task === "adaptive"
-                      ? "Adaptive · " + (run.completed + 1) + "/20"
-                      : run.logMode === "daily"
-                        ? "Daily Challenge"
-                        : "Daily practice",
+                run.task === "weekly"
+                  ? "Weekly match"
+                  : run.skill
+                    ? skillName(run.skill)
+                    : run.course && q.detail
+                      ? courseName(q.detail.topic)
+                      : run.task === "review"
+                        ? "Review"
+                        : run.task === "adaptive"
+                          ? "Adaptive · " + (run.completed + 1) + "/20"
+                          : run.logMode === "daily"
+                            ? "Daily Challenge"
+                            : "Daily practice",
               )}
             {run.config.infinite && (
               <Text
@@ -1589,7 +1643,8 @@ export default function Home() {
               </Text>
               {progressLine}
               {!!result.feedback && label(result.feedback)}
-              {result.course &&
+              {!result.skill &&
+                result.course &&
                 label(
                   courseName(result.course) +
                     " · " +
@@ -1655,7 +1710,22 @@ export default function Home() {
                 </View>
               ))}
             </ScrollView>
-            {result.course &&
+            {(result.skill || result.task === "weekly") &&
+              row(
+                button(
+                  "Training plan",
+                  () => {
+                    showResult(null);
+                    openPlan(true);
+                    go("Stats");
+                  },
+                  false,
+                  15,
+                  44,
+                ),
+              )}
+            {!result.skill &&
+              result.course &&
               row(
                 button(
                   "Change topic",
@@ -1679,7 +1749,11 @@ export default function Home() {
                     },
                     true,
                   )
-                : button("Again", () => launch(result.task), true),
+                : button(
+                    "Again",
+                    () => launch(result.task, result.skill),
+                    true,
+                  ),
             )}
           </View>
         ) : editing ? (
